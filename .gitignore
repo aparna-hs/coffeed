@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+dist/
+.DS_Store
+/gaggia_pic.jpg
+/coffee-cup.jpg
+/bean1.jpg
+/bean2.jpg
+/public/station.png
+/STATUS.md

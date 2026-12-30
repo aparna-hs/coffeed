@@ -1,0 +1,26 @@
+{
+  "name": "coffeed",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "npm run dev",
+    "dev": "node build.js && wrangler dev --local --name doppio-coffee-shelf --port 4173 --var LOCAL_PREVIEW:yes",
+    "deploy": "node build.js && wrangler deploy",
+    "test": "node build.js && node --test"
+  },
+  "dependencies": {
+    "@fontsource-variable/dm-sans": "^6.0.0",
+    "@fontsource-variable/fraunces": "^6.0.1",
+    "lucide": "^1.96.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "sharp": "0.35.5",
+    "wrangler": "^4.177.0"
+  }
+}

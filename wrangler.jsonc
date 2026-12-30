@@ -1,0 +1,10 @@
+{
+  "name": "coffeed",
+  "main": "worker.js",
+  "compatibility_date": "2026-02-01",
+  "assets": { "directory": "./dist" },
+  "durable_objects": {
+    "bindings": [{ "name": "SHELF", "class_name": "CoffeeShelf" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["CoffeeShelf"] }]
+}

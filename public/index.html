@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#17623e">
+  <meta name="apple-mobile-web-app-title" content="Coffeed">
+  <title>Coffeed · Our coffee corner</title>
+  <link rel="icon" href="/cup.svg?v=forest">
+  <link rel="apple-touch-icon" href="/touch.png?v=forest">
+  <link rel="manifest" href="/manifest.webmanifest?v=maskable">
+  <link rel="stylesheet" href="/style.css?v=shelf-copy">
+  <script type="module" src="/app.js?v=details-first"></script>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <div class="brand"><img src="/cup.svg?v=forest" alt="" width="48" height="48">Coffeed</div>
+      <div class="tools">
+        <button id="sync" class="plain" title="Refresh shelf"><span></span> Connecting</button>
+        <button id="share" class="outline" hidden><i data-lucide="users"></i> Share shelf</button>
+      </div>
+    </div>
+  </header>
+  <main class="wrap">
+    <section id="join" hidden>
+      <img src="/green-gaggia.webp?v=oak" alt="">
+      <h1>Join the shelf.</h1>
+      <p>Enter your household code or a one-time code from <b>Share shelf</b> on a paired phone.</p>
+      <form id="pair">
+        <input id="code" type="password" aria-label="Pairing code" autocomplete="current-password" placeholder="Pairing code" required>
+        <button class="primary">Join shelf</button>
+      </form>
+      <p class="error" id="joinError" role="alert"></p>
+    </section>
+    <p id="network" role="status" hidden>Can’t reach the shelf. Check your connection. <button class="link" id="retry">Retry</button></p>
+    <div id="home" hidden>
+      <section class="hero">
+        <div class="welcome">
+          <h1>Our coffee <em>corner<span>.</span></em></h1>
+          <p id="intro">Keep every bag and its grind setting handy, no matter who’s brewing.</p>
+          <button id="add" class="primary"><i data-lucide="plus"></i>Add coffee</button>
+        </div>
+        <img class="station" src="/green-gaggia.webp?v=oak" alt="Our green Gaggia Classic E24, hand grinder, Chimney Fire Guatemala bag and shared cherry cup on an oak tabletop">
+      </section>
+      <section id="collection" aria-label="Coffees">
+        <div class="tabs">
+          <button aria-pressed="true" id="openTab">On the shelf <span></span></button>
+          <button aria-pressed="false" id="allTab">All coffees <span></span></button>
+        </div>
+        <div id="cards"></div>
+      </section>
+      <section class="setup" aria-label="Our equipment">
+        <span class="kicker">OUR SETUP</span>
+        <div><i data-lucide="coffee"></i>Gaggia Classic E24</div>
+        <div><i data-lucide="settings-2"></i>1Zpresso J-Ultra</div>
+      </section>
+      <button class="plain" id="labelSettings"><i data-lucide="tag"></i>Muse labels</button>
+    </div>
+  </main>
+  <dialog id="journal" aria-labelledby="beanTitle">
+    <div class="dialogTitle">
+      <div id="beanPhoto" class="thumb"></div>
+      <div class="beanTitle"><small id="beanRoaster"></small><h2 id="beanTitle" tabindex="-1" autofocus></h2></div>
+      <button class="plain" id="editBag">Edit</button>
+      <button class="close" aria-label="Close" data-close><i data-lucide="x"></i></button>
+    </div>
+    <div class="body">
+      <p id="beanNotes"></p>
+      <details id="purchases">
+        <summary><i data-lucide="calendar-days"></i><span><b id="bagStatus"></b><small id="bagDates"></small></span><i data-lucide="chevron-right"></i></summary>
+        <div id="bagHistory"></div>
+      </details>
+      <div id="labelTask" hidden>
+        <span id="labelState"></span>
+        <button class="plain" id="labelAction"></button>
+      </div>
+      <details id="aboutCoffee" hidden>
+        <summary>About this coffee</summary>
+        <dl id="coffeeFacts"></dl>
+      </details>
+      <section id="saved">
+        <h3>Saved settings</h3>
+        <div id="settings"></div>
+      </section>
+      <div id="brewHeading"><h3>Brew log <small id="brewCount"></small></h3></div>
+      <div id="history"></div>
+    </div>
+    <p role="alert" class="error" id="journalError"></p>
+    <footer id="journalActions">
+      <button class="plain" id="journalFinish"></button>
+      <button class="primary" id="logBrew"><i data-lucide="plus"></i>Log a brew</button>
+      <button class="primary" id="buyAgain" hidden><i data-lucide="rotate-ccw"></i>Bought again</button>
+    </footer>
+  </dialog>
+  <dialog id="editor" aria-labelledby="title">
+    <form id="bagForm">
+      <div class="dialogTitle">
+        <h2 id="title" tabindex="-1" autofocus>Add coffee</h2>
+        <button type="button" class="close" aria-label="Close" data-close><i data-lucide="x"></i></button>
+      </div>
+      <div class="body">
+        <div id="bagDetails">
+          <p id="purchaseTitle" hidden></p>
+          <div class="bagInfo">
+            <button type="button" id="bagPhoto" class="photo" aria-haspopup="dialog" aria-controls="photoPicker">
+              <span id="placeholder"><i data-lucide="camera"></i>Add photo</span>
+              <img id="preview" alt="Change bag photo" hidden>
+            </button>
+            <input type="file" id="file" accept="image/*" hidden>
+            <input type="file" id="camera" accept="image/*" capture="environment" hidden>
+            <button type="button" id="moreDetails" aria-expanded="false" aria-controls="names dates coffeeNotes grinder brewDetails" hidden>
+              <span>Add details</span><small>Optional</small><i data-lucide="chevron-right"></i>
+            </button>
+            <div class="names" id="names">
+              <label>Bean name <small id="optionalName" hidden>Optional</small><input id="name" placeholder="e.g. Attikan Estate" maxlength="100" autocomplete="off"></label>
+              <label>Roaster <small>Optional</small><input id="roaster" placeholder="e.g. Blue Tokai" maxlength="80" autocomplete="off"></label>
+            </div>
+            <div id="dates">
+              <label>Purchased<input type="date" id="purchased"></label>
+              <label>Roasted <small>Optional</small><input type="date" id="roasted"></label>
+            </div>
+          </div>
+          <label id="coffeeNotes">Coffee notes <small>Optional</small><textarea rows="2" id="notes" maxlength="600" placeholder="Origin, tasting notes, what we liked…"></textarea></label>
+          <details id="editLabel" hidden>
+            <summary>Label details</summary>
+            <div id="labelInputs"></div>
+          </details>
+        </div>
+        <section class="grinder" id="grinder">
+          <div><label for="grind">Grind setting</label><small>1Zpresso J-Ultra</small></div>
+          <div class="stepper">
+            <button class="circle" id="minus" type="button" aria-label="One click finer"><i data-lucide="minus"></i></button>
+            <input id="grind" type="text" inputmode="numeric" autocomplete="off" placeholder="–.–.–" maxlength="5" aria-describedby="hint">
+            <button class="circle" id="plus" type="button" aria-label="One click coarser"><i data-lucide="plus"></i></button>
+          </div>
+          <div class="direction"><span>Finer</span><span id="hint"></span><span>Coarser</span></div>
+        </section>
+        <section id="brewDetails">
+          <label id="bagChoice" hidden>Bag<select id="brewBag"></select></label>
+          <div class="brewMeta">
+            <label>Brew date<input type="date" id="brewDate"></label>
+            <div role="group" aria-labelledby="taste">
+              <span id="taste">How was it?</span>
+              <div id="rating">
+                <button type="button" aria-pressed="false" data-rating="good"><i data-lucide="thumbs-up"></i>Good</button>
+                <button type="button" aria-pressed="false" data-rating="bad"><i data-lucide="thumbs-down"></i>Bad</button>
+              </div>
+            </div>
+          </div>
+          <label>Brew notes <small>Optional</small><textarea rows="2" id="brewNote" maxlength="600" placeholder="How it tasted, dose, shot time…"></textarea></label>
+          <label>Save setting as <small>Optional</small><input id="brewLabel" maxlength="40" placeholder="e.g. Everyday, Slightly stronger"></label>
+          <label class="pin"><input type="checkbox" id="goTo">Show as the go-to on our shelf</label>
+          <div id="brewActions">
+            <button type="button" class="plain" id="repeat">Brew again</button>
+            <button type="button" class="link" id="deleteBrew">Delete brew</button>
+          </div>
+        </section>
+        <div id="management">
+          <button type="button" class="plain" id="finish"></button>
+          <button type="button" class="link" id="deleteBag">Delete coffee</button>
+        </div>
+      </div>
+      <footer><p role="alert" class="error" id="bagError"></p><button class="primary" id="save">Save coffee</button></footer>
+    </form>
+  </dialog>
+  <dialog id="photoPicker" aria-labelledby="photoTitle">
+    <div class="dialogTitle">
+      <h2 id="photoTitle" tabindex="-1" autofocus>Bag photo</h2>
+      <button class="close" aria-label="Close photo options" data-close><i data-lucide="x"></i></button>
+    </div>
+    <div class="body">
+      <button id="snap"><i data-lucide="camera"></i>Take a photo</button>
+      <button id="choose"><i data-lucide="images"></i>Choose from gallery</button>
+      <button id="removePhoto" hidden><i data-lucide="trash-2"></i>Remove photo</button>
+    </div>
+  </dialog>
+  <dialog id="labelAccess" aria-labelledby="accessTitle">
+    <div class="dialogTitle">
+      <h2 id="accessTitle">Muse labels</h2>
+      <button class="close" aria-label="Close" data-close><i data-lucide="x"></i></button>
+    </div>
+    <div class="body">
+      <p id="localLabels" hidden>Local test only. Muse can’t reach this preview.</p>
+      <p>Muse can see the whole photo, including handwriting. It reads printed details and can make a separate shelf picture. Your original stays in Edit. Your brews stay private.</p>
+      <div id="enableLabels">
+        <p>Start with one photo. Creating a key doesn’t share any photos.</p>
+        <button class="primary" id="createKey">Create label key</button>
+      </div>
+      <div id="manageLabels" hidden>
+        <p>Ask Muse to create a custom connector with these instructions.</p>
+        <button class="outline" id="copySetup">Copy setup instructions</button>
+        <div id="newKey" hidden>
+          <p>Copy the key before closing. Paste it only into Muse’s secure credential field, never into chat.</p>
+          <button class="primary" id="copyKey">Copy label key</button>
+        </div>
+        <p id="keyIssued">Key issued. If you lost it, revoke access and create a new one.</p>
+        <p id="copyStatus" role="status"></p>
+        <label class="pin"><input id="autoLabels" type="checkbox">Share new bag photos with Muse</label>
+        <small>New and replacement photos fill in missing details automatically. Edit them anytime. Older photos aren’t added. Turning this off stops future sharing, not pending requests.</small>
+        <div id="hookOptions" hidden>
+          <label class="pin"><input id="hookLabels" type="checkbox" aria-describedby="hookHint">Allow a public status check</label>
+          <small id="hookHint">Anyone can tell when a label is waiting, but can’t see photos or details. Set up the one-minute check separately in Muse.</small>
+        </div>
+        <button class="link" id="revokeKey">Revoke label access</button>
+      </div>
+      <p id="accessError" class="error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog id="labelReview" aria-labelledby="reviewTitle">
+    <form id="reviewForm">
+      <div class="dialogTitle">
+        <h2 id="reviewTitle">Review label</h2>
+        <button class="close" type="button" aria-label="Close" data-close><i data-lucide="x"></i></button>
+      </div>
+      <div class="body">
+        <p id="reviewCoffee"></p>
+        <details id="reviewPhoto"><summary>View original bag photo</summary><img id="reviewImage" alt="Original bag photo"></details>
+        <p id="reviewHint"></p>
+        <div id="suggestions"></div>
+      </div>
+      <p role="alert" class="error" id="reviewError"></p>
+      <footer>
+        <button class="plain" type="button" id="dismissLabel">Dismiss</button>
+        <button class="primary" id="applyLabel">Save details</button>
+      </footer>
+    </form>
+  </dialog>
+  <dialog id="sharing" aria-labelledby="shareTitle">
+    <div class="dialogTitle">
+      <h2 id="shareTitle">Share shelf</h2>
+      <button class="close" aria-label="Close" data-close><i data-lucide="x"></i></button>
+    </div>
+    <div class="body" id="shareBody"></div>
+  </dialog>
+  <div role="status" id="toast" hidden></div>
+</body>
+</html>
