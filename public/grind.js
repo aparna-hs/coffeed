@@ -10,3 +10,9 @@ export function parseGrind(text) {
 }
 
 export const setting = clicks => String(clicks).padStart(3, '0').split('').join('.');
+
+export function predictedGrind(coffee, target) {
+  const prediction = coffee.purchases.at(-1).enrichment?.prediction;
+  if (!prediction || coffee.finished || coffee.clicks != null || coffee.history.length) return null;
+  return prediction.dose === target.dose && prediction.yieldGrams === target.yieldGrams ? prediction : null;
+}

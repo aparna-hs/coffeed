@@ -15,6 +15,12 @@ This manual trial is not an import. No connector, shelf login or API key is need
 
 ## Optional private Muse connector
 
+See the [Muse templates](muse/README.md) for the connector, both skills and the polling workflow. Keep using the portable skill above for manual photo trials: the automation skill claims jobs.
+
+### Publishing this project
+
+API paths and schemas are public by design. The hostname is not a credential, but the examples use a reserved `.invalid` host so copies never contact someone else's shelf. Never commit a raw Muse export, pairing codes or QR images, credentials, job handles, household photos, journal data, local databases or screenshots. Keep raw exports in the ignored `coffeed-export/` folder and review only the intended template changes. `public/` is published by the Worker build regardless of Git ignore rules.
+
 The Worker provides an OpenAPI description for a private Muse helper. Access and public status checks are **off by default**. Muse must be able to reach the hosted HTTPS site; a local preview is only for testing with a local client.
 
 1. On a paired phone, scroll below **Our setup** → **Muse labels** → **Create label key**. Creating a key does not queue old photos. Keep the setup sheet open.
@@ -44,6 +50,28 @@ Only the schema and boolean status are public in the Muse API. The following cal
 - `submit_shelf_photo`: `POST /api/muse/jobs/{job}/shelf-photo` with the raw `image/jpeg` bytes of `shelf.jpg`, exactly 1200 × 1560 px and at most 1,900,000 bytes. Use the claim handle, not a pending ID. Send it once, after `submit_bag_details` has succeeded, within 30 minutes of successful label submission, using the retained original. It is optional: if the copy cannot be made or the upload fails or expires, skip it; do not resubmit labels or reclaim the bag. Replacing or removing the original drops that purchase's shelf copy.
 - `submit_bag_details`: `POST /api/muse/jobs/{job}/draft` accepts the exact `coffee` and `bag` JSON in the skill. Submitting closes further photo fetches for that job; the same handle's 30-minute shelf upload window still applies. The household's automatic sharing setting at submission determines whether to fill blanks immediately or hold a draft for review. An identical retry cannot reapply fields after a household correction; conflicting submissions are rejected.
 
+### Read-only Coffee library
+
+Open **Coffee library** under Our setup. **Let Muse read the library** grants the existing connector read access, independently of photo processing and enrichment. Turning it off keeps the label workflow and other readers intact. Revoking the label key also removes that key’s library grant. Existing keys never gain library access automatically.
+
+For other agents, add a name and create a separate read-only key. Copy setup instructions, then copy the key into the agent's secure credential field before closing. Never paste keys into chat, files, logs or URLs. Only a digest is stored. Revoke any reader independently. Library access includes personal notes for every coffee and brew, including future entries. No photos, drafts, pairing data or writes. Revoking prevents future reads but cannot recall data already fetched.
+
+- Public schema: `GET /api/library/openapi.json`. Use it with a private connector or an OpenAPI-to-MCP adapter. Send a library bearer token only to the configured HTTPS origin, never across redirects.
+- `GET /api/library/coffees` lists up to 20 coffees and equipment. Pass `?after=<next>` for the next page until `next` is null. Each summary includes the go-to or latest setting, its physical bag number and that bag’s weights.
+- `GET /api/library/coffees/{id}` reads one journal with shared facts, notes, physical purchases, accepted printed evidence, roaster results and brew history. Match `history.bagNumber` to `purchases.number`. Roaster suggestions and predictions are separate from logged measurements.
+
+Library calls never claim jobs, wake a model or start a schedule. Only paired phones manage grants. The existing Muse credential keeps its separately authorised label and enrichment operations; library-only keys cannot use them.
+
+### Optional coffee enrichment
+
+The build appends the [Muse research skill](skills/coffee-enrichment/SKILL.md) to the [setup guide](public/coffee-enrichment.txt) at `/coffee-enrichment.txt?v=3`. Use **Coffee library → Copy Muse setup instructions**. It contains the connector extension and the revised prompt for the existing hook. After Muse confirms setup, turn on **Muse labels → Coffee enrichment**. Leave public status on for automatic wakes. New purchases qualify, including repeat purchases. Enabling enrichment does not scan older bags.
+
+The same public boolean covers all due work. On an authenticated wake, submit printed details first. `POST /api/muse/enrichment/claim` with `{"afterLabel":"<label handle>"}` reserves only that purchase, never an unrelated bag. Do the lookup and image work concurrently only if Muse can isolate them. Otherwise research first for at most five minutes; still attempt the shelf upload within 30 minutes. A claim with `{}` covers retries and manual entries, yielding to new labels. Research returns a separate handle for `POST /api/muse/enrichment/{job}`. A no-match ends the lookup; unanswered claims retry after 30 minutes and two hours. The label-only contract stays usable.
+
+New enrichment opt-ins share up to eight numerical brew samples for unbrewed coffees (clicks, saved bag dose, yield and elapsed time, excluding bad ratings). With library access, each sample also identifies the coffee, its go-to or most recent eligible setting, rating and available origin, process and roast level. Missing values stay blank. Without library access, previous coffees stay anonymous. Only public product identifiers go into web search. Older research-only opt-ins stay research-only until disabled and re-enabled. A prediction is a low-confidence suggestion attached to the target recipe, hidden after the recipe changes or a brew is saved. It never becomes a brew or go-to setting automatically.
+
+**From the roaster** in About this coffee shows the source and any verified recipe. Only untouched weights default to that recipe. Editing either makes the pair yours. Clearing both keeps them blank. Earlier purchases retain their own results. Disabling enrichment cancels unfinished claims; stored results remain.
+
 ## Local preview
 
 With Node 24 or later, run `npm ci` then `npm start` and open http://127.0.0.1:4173 on this computer. The local preview bypasses pairing and uses a separate local database. Do not publish the preview or set `LOCAL_PREVIEW` on a hosted Worker. Restart `npm start` after changing the frontend. Run `npm test` to check grinder notation and a separate local Worker with pairing enabled.
@@ -52,7 +80,7 @@ With Node 24 or later, run `npm ci` then `npm start` and open http://127.0.0.1:4
 
 The hosted Worker is named `coffeed` by default. The local `npm start` script keeps the original Worker name because Wrangler uses it to locate existing local bags and photos.
 
-The static app and sign-in page are public once deployed. The bag records, photos and shared notes are private to paired devices. The Worker uses one SQLite-backed Durable Object. Local preview data does not transfer. Each paired device can edit and delete all bags, see all photos, and invite another device. Use only for a trusted household.
+The static app and sign-in page are public once deployed. Journal data requires pairing or explicit connector access as described above. The Worker uses one SQLite-backed Durable Object. Local preview data does not transfer. Each paired device can edit and delete all bags, see all photos, manage agent access and invite another device. Use only for a trusted household.
 
 1. Sign into your own Cloudflare account with `npx wrangler login`. Check the account with `npx wrangler whoami`. Review [Workers pricing](https://developers.cloudflare.com/workers/platform/pricing/) and [Durable Objects pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/). Pick a unique Worker name in `wrangler.jsonc` if needed.
 2. Run `npm run deploy`. The shelf stays locked until you configure the secret. No database ID or separate database provisioning is needed.
@@ -66,7 +94,7 @@ Sessions last up to one year. Changing the household code alone does not sign ou
 
 Tap **Add coffee** → **Add photo** to take a picture or choose one from your gallery, then **Save coffee**. With automatic sharing and public checks on, the shelf shows **Processing…** until the label arrives. Expand **Add details** to enter a name instead of a photo, add dates and notes or log a first brew. Purchased defaults to today; Roasted is optional. Type `135` for `1.3.5` (one full turn, number 3, five more clicks). **−** and **+** move one click.
 
-Tap a coffee → **Log a brew**. The date starts at today on your phone. Optionally rate it **Good** or **Bad** (tap again to clear), add tasting notes, or name a setting like “Stronger”. Each save adds a separate brew, even at the same setting on the same day. Tap a log entry to correct it, delete it or start a fresh brew with **Brew again**. New brews default to the latest bag. Choose an earlier bag for a backdated entry.
+Tap a coffee → **Log a brew**. The date starts at today on your phone. Optionally enter brew time in seconds (0.1–600); Brew again starts with a blank time. Rate it **Good** or **Bad** (tap again to clear), add tasting notes, or name a setting like “Stronger”. Each save adds a separate brew, even at the same setting on the same day. Tap a log entry to correct it, delete it or start a fresh brew with **Brew again**. New brews default to the latest bag. Choose an earlier bag for a backdated entry.
 
 Choose **Show as the go-to on our shelf** for the setting you want to see at a glance. Experiments won't replace it. Without a go-to the shelf shows the most recent brew as **Last**. All named settings remain available at the top of the bag; tap one to start a brew at that grind.
 

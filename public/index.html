@@ -9,8 +9,8 @@
   <link rel="icon" href="/cup.svg?v=forest">
   <link rel="apple-touch-icon" href="/touch.png?v=forest">
   <link rel="manifest" href="/manifest.webmanifest?v=maskable">
-  <link rel="stylesheet" href="/style.css?v=shelf-copy">
-  <script type="module" src="/app.js?v=details-first"></script>
+  <link rel="stylesheet" href="/style.css?v=library">
+  <script type="module" src="/app.js?v=library"></script>
 </head>
 <body>
   <header>
@@ -55,7 +55,10 @@
         <div><i data-lucide="coffee"></i>Gaggia Classic E24</div>
         <div><i data-lucide="settings-2"></i>1Zpresso J-Ultra</div>
       </section>
-      <button class="plain" id="labelSettings"><i data-lucide="tag"></i>Muse labels</button>
+      <div class="connections">
+        <button class="plain" id="labelSettings"><i data-lucide="tag"></i>Muse labels</button>
+        <button class="plain" id="librarySettings"><i data-lucide="book-open"></i>Coffee library</button>
+      </div>
     </div>
   </main>
   <dialog id="journal" aria-labelledby="beanTitle">
@@ -71,6 +74,10 @@
         <summary><i data-lucide="calendar-days"></i><span><b id="bagStatus"></b><small id="bagDates"></small></span><i data-lucide="chevron-right"></i></summary>
         <div id="bagHistory"></div>
       </details>
+      <details id="prediction" hidden>
+        <summary>Predicted grind <strong id="predictedGrind"></strong></summary>
+        <p id="predictionReason"></p>
+      </details>
       <div id="labelTask" hidden>
         <span id="labelState"></span>
         <button class="plain" id="labelAction"></button>
@@ -78,6 +85,10 @@
       <details id="aboutCoffee" hidden>
         <summary>About this coffee</summary>
         <dl id="coffeeFacts"></dl>
+        <details class="roaster" id="roasterDetails" hidden>
+          <summary>From the roaster</summary>
+          <div></div>
+        </details>
       </details>
       <section id="saved">
         <h3>Saved settings</h3>
@@ -119,8 +130,15 @@
             <div id="dates">
               <label>Purchased<input type="date" id="purchased"></label>
               <label>Roasted <small>Optional</small><input type="date" id="roasted"></label>
+              <label>Coffee in (g)<input type="number" inputmode="decimal" id="dose" min="0.1" max="1000" step="0.1" placeholder="e.g. 18"></label>
+              <label>Espresso out (g)<input type="number" inputmode="decimal" id="yieldGrams" min="0.1" max="1000" step="0.1" placeholder="e.g. 36"></label>
+              <small id="recipeSource" hidden>From roaster · Edit to make it yours</small>
             </div>
           </div>
+          <details class="roaster" id="bagRoaster" hidden>
+            <summary>From the roaster</summary>
+            <div></div>
+          </details>
           <label id="coffeeNotes">Coffee notes <small>Optional</small><textarea rows="2" id="notes" maxlength="600" placeholder="Origin, tasting notes, what we liked…"></textarea></label>
           <details id="editLabel" hidden>
             <summary>Label details</summary>
@@ -140,15 +158,16 @@
           <label id="bagChoice" hidden>Bag<select id="brewBag"></select></label>
           <div class="brewMeta">
             <label>Brew date<input type="date" id="brewDate"></label>
-            <div role="group" aria-labelledby="taste">
-              <span id="taste">How was it?</span>
-              <div id="rating">
-                <button type="button" aria-pressed="false" data-rating="good"><i data-lucide="thumbs-up"></i>Good</button>
-                <button type="button" aria-pressed="false" data-rating="bad"><i data-lucide="thumbs-down"></i>Bad</button>
-              </div>
+            <label>Brew time (s) <small>Optional</small><input type="number" id="brewSeconds" inputmode="decimal" min="0.1" max="600" step="0.1" placeholder="e.g. 28"></label>
+          </div>
+          <div class="brewRating" role="group" aria-labelledby="taste">
+            <span id="taste">How was it?</span>
+            <div id="rating">
+              <button type="button" aria-pressed="false" data-rating="good"><i data-lucide="thumbs-up"></i>Good</button>
+              <button type="button" aria-pressed="false" data-rating="bad"><i data-lucide="thumbs-down"></i>Bad</button>
             </div>
           </div>
-          <label>Brew notes <small>Optional</small><textarea rows="2" id="brewNote" maxlength="600" placeholder="How it tasted, dose, shot time…"></textarea></label>
+          <label>Brew notes <small>Optional</small><textarea rows="2" id="brewNote" maxlength="600" placeholder="How it tasted, what to try next…"></textarea></label>
           <label>Save setting as <small>Optional</small><input id="brewLabel" maxlength="40" placeholder="e.g. Everyday, Slightly stronger"></label>
           <label class="pin"><input type="checkbox" id="goTo">Show as the go-to on our shelf</label>
           <div id="brewActions">
@@ -182,7 +201,7 @@
     </div>
     <div class="body">
       <p id="localLabels" hidden>Local test only. Muse can’t reach this preview.</p>
-      <p>Muse can see the whole photo, including handwriting. It reads printed details and can make a separate shelf picture. Your original stays in Edit. Your brews stay private.</p>
+      <p>Muse can see the whole photo, including handwriting. It reads printed details and can make a separate shelf picture. Your original stays in Edit. Labels don’t include brew notes.</p>
       <div id="enableLabels">
         <p>Start with one photo. Creating a key doesn’t share any photos.</p>
         <button class="primary" id="createKey">Create label key</button>
@@ -200,11 +219,40 @@
         <small>New and replacement photos fill in missing details automatically. Edit them anytime. Older photos aren’t added. Turning this off stops future sharing, not pending requests.</small>
         <div id="hookOptions" hidden>
           <label class="pin"><input id="hookLabels" type="checkbox" aria-describedby="hookHint">Allow a public status check</label>
-          <small id="hookHint">Anyone can tell when a label is waiting, but can’t see photos or details. Set up the one-minute check separately in Muse.</small>
+          <small id="hookHint">Anyone can tell when work is waiting, but can’t see photos or details. Set up the one-minute check separately in Muse.</small>
         </div>
+        <label class="pin"><input id="enrichCoffee" type="checkbox" aria-describedby="enrichHint">Coffee enrichment</label>
+        <small id="enrichHint">Look up new bags and suggest a first grind using up to eight previous settings, weights and brew times. For named coffees and go-to settings, allow Muse in Coffee library. Predictions never change your settings.</small>
         <button class="link" id="revokeKey">Revoke label access</button>
       </div>
       <p id="accessError" class="error" role="alert"></p>
+    </div>
+  </dialog>
+  <dialog id="libraryAccess" aria-labelledby="libraryTitle">
+    <div class="dialogTitle">
+      <h2 id="libraryTitle" tabindex="-1" autofocus>Coffee library</h2>
+      <button class="close" aria-label="Close" data-close><i data-lucide="x"></i></button>
+    </div>
+    <div class="body">
+      <p>Agents you allow can read all coffees, purchases, grind settings, brews, notes, ratings, equipment and roaster research. No photos or editing through the library.</p>
+      <div id="libraryMuse">
+        <label class="pin"><input id="allowMuse" type="checkbox" aria-describedby="libraryHint">Let Muse read the library</label>
+        <small id="libraryHint">Uses your existing connection. With Coffee enrichment on in Muse labels, Muse can compare named coffees and go-to settings to suggest a first grind.</small>
+        <button class="outline" id="copyMuseGuide">Copy Muse setup instructions</button>
+      </div>
+      <div id="libraryAgents"></div>
+      <button class="plain" id="addAgent"><i data-lucide="plus"></i>Add another agent</button>
+      <form id="agentForm" hidden>
+        <label>Agent name<input id="agentName" required maxlength="40" placeholder="e.g. Coffee finder" autocomplete="off"></label>
+        <div><button class="plain" type="button" id="cancelAgent">Cancel</button><button class="primary">Create read-only key</button></div>
+      </form>
+      <div id="agentSetup" hidden>
+        <p>Copy the key before closing. Use only the agent’s secure credential field, never chat.</p>
+        <button class="outline" id="copyLibrarySetup">Copy setup instructions</button>
+        <button class="primary" id="copyLibraryKey">Copy read-only key</button>
+      </div>
+      <p id="libraryNotice" role="status"></p>
+      <p id="libraryError" class="error" role="alert"></p>
     </div>
   </dialog>
   <dialog id="labelReview" aria-labelledby="reviewTitle">

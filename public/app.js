@@ -1,18 +1,29 @@
-import {createIcons, Users, Camera, Images, Trash2, Coffee, Plus, Minus, X, Settings2, ChevronRight, Bean, Archive, RotateCcw, ThumbsUp, ThumbsDown, Star, CalendarDays, Tag} from 'lucide';
+import {createIcons, Users, Camera, Images, Trash2, Coffee, Plus, Minus, X, Settings2, ChevronRight, Bean, Archive, RotateCcw, ThumbsUp, ThumbsDown, Star, CalendarDays, Tag, BookOpen} from 'lucide';
 import QRCode from 'qrcode';
-import {parseGrind, setting} from './grind.js';
+import {parseGrind, predictedGrind, setting} from './grind.js';
 import {compress} from './photo.js';
 import {labelControls} from './labels.js';
+import {libraryControls} from './library.js';
 import {labelCase} from './label-fields.js';
 
 const $ = id => document.getElementById(id);
-const icons = () => createIcons({icons: {Users, Camera, Images, Trash2, Coffee, Plus, Minus, X, Settings2, ChevronRight, Bean, Archive, RotateCcw, ThumbsUp, ThumbsDown, Star, CalendarDays, Tag}});
+const icons = () => createIcons({icons: {Users, Camera, Images, Trash2, Coffee, Plus, Minus, X, Settings2, ChevronRight, Bean, Archive, RotateCcw, ThumbsUp, ThumbsDown, Star, CalendarDays, Tag, BookOpen}});
 let shelf, editing, photo, toastTimer, syncing = false, saving = false, allCoffees = false;
 let journalId, brewing, currentBrew, buying, selectedBag;
 let photoVersion = 0;
 const photoURL = (coffee,number) => `/api/bags/${coffee.id}/photo?v=${coffee.version}${number ? '&bag='+number : ''}`;
 const coffeeName = coffee => labelCase('name',coffee.name) || `Coffee #${coffee.id}`;
-const labels = labelControls({request,showShelf,coffeeName,photoURL,localDate});
+const labels = labelControls({request,showShelf,coffeeName,photoURL,localDate,copy});
+const library = libraryControls({request,showShelf,copy});
+
+async function copy(value,message,status='copyStatus') {
+  try {
+    await navigator.clipboard.writeText(value);
+    $(status).textContent = message;
+  } catch {
+    $(status).textContent = 'Allow clipboard access for Coffeed and try again.';
+  }
+}
 
 function toast(text) {
   clearTimeout(toastTimer);
@@ -42,6 +53,7 @@ function showShelf(next) {
   if (next) {
     shelf = next;
     labels.update(shelf);
+    library.update(shelf);
     render();
     if ($('journal').open) openJournal(journalId);
   }
@@ -107,7 +119,8 @@ function thumbnail(target, coffee, purchase) {
     img.onerror = null;
     img.src = original;
   };
-  img.src = original+'&view=shelf';
+  // A delayed Muse photo changes the shelf revision without changing the coffee version.
+  img.src = `${original}&view=shelf&rev=${encodeURIComponent(shelf.revision)}`;
   target.replaceChildren(img);
 }
 
@@ -156,14 +169,63 @@ function render() {
   icons();
 }
 
+function weights(purchase) {
+  return purchase?.fromRoaster ? purchase.enrichment.recipe : purchase;
+}
+
+function recipe(purchase) {
+  const {dose,yieldGrams} = weights(purchase);
+  return [dose && `${dose} g in`, yieldGrams && `${yieldGrams} g out`].filter(Boolean).join(' → ');
+}
+
+function showRoaster(panel, purchase) {
+  const info = purchase?.enrichment;
+  panel.hidden = !info;
+  const content = panel.querySelector('div');
+  content.replaceChildren();
+  if (!info) return;
+  const add = (tag,text) => {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    content.append(el);
+    return el;
+  };
+  if (info.recipe) {
+    const {ratio,seconds,temperatureC} = info.recipe;
+    add('b',recipe(info.recipe));
+    const specs = [ratio && `1:${ratio} (yield calculated)`,seconds && `${seconds} sec`,
+      temperatureC && `${temperatureC} °C`].filter(Boolean);
+    if (specs.length) add('span',specs.join(' · '));
+  }
+  if (info.story) add('p',info.story);
+  if (info.seasonal) add('small','Seasonal blend · Components may change between bags.');
+  const link = add('a',`View on ${new URL(info.url).hostname.replace(/^www\./,'')} ↗`);
+  link.href = info.url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+}
+
 function showPurchases(coffee) {
   const current = coffee.purchases.at(-1);
   const count = current.number;
   const finished = current.finishedOn ? `Finished ${dateLabel(current.finishedOn)}` : 'Finished';
   const title = coffee.finished ? finished : current.roasted ? roastAge(current.roasted) : 'On the shelf';
   $('bagStatus').textContent = count > 1 ? `Bag ${count} · ${title}` : title;
-  $('bagDates').textContent = current.purchased ? `Bought ${dateLabel(current.purchased)}` :
-    count > 1 ? 'View bag history' : 'Bag dates & photo';
+  $('bagDates').textContent = recipe(current) || (current.purchased ? `Bought ${dateLabel(current.purchased)}` :
+    count > 1 ? 'View bag history' : 'Bag dates & photo');
+  if (current.fromRoaster) {
+    const source = document.createElement('span');
+    source.textContent = 'From roaster';
+    $('bagDates').append(source);
+  }
+  showRoaster($('roasterDetails'),current);
+  const guess = predictedGrind(coffee,weights(current));
+  if (!$('journal').open || $('prediction').hidden || !guess) $('prediction').open = false;
+  $('prediction').hidden = !guess;
+  if (guess) {
+    $('predictedGrind').textContent = setting(guess.clicks);
+    $('predictionReason').textContent = `Muse estimate · Low confidence. ${guess.reason} Not a logged brew.`;
+  }
   $('bagHistory').replaceChildren();
   for (const purchase of [...coffee.purchases].reverse()) {
     const row = document.createElement('button');
@@ -176,6 +238,7 @@ function showPurchases(coffee) {
       purchase.purchased && `Purchased ${dateLabel(purchase.purchased)}`,
       purchase.roasted && `Roasted ${dateLabel(purchase.roasted)}`,
       labelCase('net_weight',purchase.netWeight),
+      recipe(purchase) + (purchase.fromRoaster ? ' · From roaster' : ''),
       purchase.finishedOn && `Finished ${dateLabel(purchase.finishedOn)}`
     ].filter(Boolean).join('\n') || 'Edit dates & photo';
     row.onclick = () => edit(coffee,null,{purchase});
@@ -215,6 +278,7 @@ function openJournal(id) {
   const bag = shelf?.bags.find(b => b.id === id);
   if (!bag) return $('journal').close();
   if (journalId !== id) $('purchases').open = false;
+  if (!$('journal').open || journalId !== id || $('roasterDetails').hidden) $('roasterDetails').open = false;
   if (!$('journal').open || journalId !== id || $('aboutCoffee').hidden) $('aboutCoffee').open = true;
   journalId = id;
   thumbnail($('beanPhoto'), bag);
@@ -266,7 +330,7 @@ function openJournal(id) {
       verdict.dataset.rating = entry.rating;
       verdict.innerHTML = entry.rating === 'good' ? '<i data-lucide="thumbs-up"></i>Good' : '<i data-lucide="thumbs-down"></i>Bad';
     }
-    row.querySelector('b').textContent = [bag.purchases.length > 1 && `Bag ${entry.bagNumber}`,entry.goTo && 'Go-to',entry.label].filter(Boolean).join(' · ');
+    row.querySelector('b').textContent = [entry.seconds && `${entry.seconds} s`,bag.purchases.length > 1 && `Bag ${entry.bagNumber}`,entry.goTo && 'Go-to',entry.label].filter(Boolean).join(' · ');
     row.querySelector('.brewText').textContent = entry.note || '';
     row.onclick = () => edit(bag, entry);
     $('history').append(row);
@@ -297,6 +361,7 @@ function updateGrind() {
   const clicks = parseGrind($('grind').value);
   $('brewDetails').hidden = !brewing && (clicks === null || !!editing);
   $('brewDate').required = !$('brewDetails').hidden;
+  $('brewSeconds').disabled = $('brewDetails').hidden;
   const invalid = Number.isNaN(clicks);
   $('hint').textContent = invalid ? 'Enter 0–499 clicks' : clicks === null ?
     'Type 135 for 1.3.5' : `${clicks} click${clicks === 1 ? '' : 's'} from zero`;
@@ -324,6 +389,18 @@ for (const button of $('rating').children) {
   button.onclick = () => setRating(button.getAttribute('aria-pressed') === 'true' ? '' : button.dataset.rating);
 }
 
+const weightFields = ['dose','yieldGrams'];
+function optionalNumber(key) {
+  return $(key).value === '' ? null : $(key).valueAsNumber;
+}
+function weightsChanged() {
+  const initial = weights(selectedBag);
+  return weightFields.some(key => optionalNumber(key) !== (initial?.[key] ?? null));
+}
+for (const key of weightFields) {
+  $(key).oninput = () => $('recipeSource').hidden = !selectedBag?.fromRoaster || weightsChanged();
+}
+
 function edit(bag, entry, {buy = false, purchase} = {}) {
   $('journal').close();
   editing = bag;
@@ -346,6 +423,10 @@ function edit(bag, entry, {buy = false, purchase} = {}) {
   $('purchaseTitle').hidden = !datesOnly;
   $('purchaseTitle').textContent = datesOnly ? `${coffeeName(bag)}${buy ? ' · Bag '+(latest.number+1) : ''}` : '';
   $('purchased').required = buy;
+  for (const key of weightFields) $(key).value = weights(selectedBag)?.[key] ?? '';
+  $('recipeSource').hidden = !selectedBag?.fromRoaster;
+  $('bagRoaster').open = false;
+  showRoaster($('bagRoaster'),purchase);
   $('purchased').max = $('roasted').max = localDate();
   $('purchased').value = buy || !bag ? localDate() : selectedBag.purchased ?? '';
   $('roasted').value = selectedBag?.roasted ?? '';
@@ -361,6 +442,7 @@ function edit(bag, entry, {buy = false, purchase} = {}) {
     $('brewBag').value = entry.bagNumber ?? latest.number;
   }
   $('brewDate').value = currentBrew ? brewDay(entry) : localDate();
+  $('brewSeconds').value = currentBrew ? entry.seconds ?? '' : '';
   $('brewNote').value = entry?.note ?? '';
   $('brewLabel').value = entry?.label ?? '';
   $('goTo').checked = entry?.goTo ?? false;
@@ -396,12 +478,16 @@ async function save(action = 'save') {
   if (!deleting && !$('brewDetails').hidden) {
     data.brew = {id:currentBrew, clicks:parseGrind($('grind').value), date:$('brewDate').value,
       bagNumber:Number($('brewBag').value) || undefined,
+      seconds:optionalNumber('brewSeconds'),
       note:$('brewNote').value, label:$('brewLabel').value, goTo:$('goTo').checked,
       rating:$('rating').querySelector('[aria-pressed=true]')?.dataset.rating ?? ''};
   }
   if (brewing && deleting) data.remove = currentBrew;
   if (!brewing && !deleting) {
     Object.assign(data,{purchased:$('purchased').value,roasted:$('roasted').value,photo});
+    if (weightsChanged()) {
+      for (const key of weightFields) data[key] = optionalNumber(key);
+    }
     if (bag && !buying) labels.collectEdits(data);
     if (!buying) Object.assign(data, {name:$('name').value, roaster:$('roaster').value, notes:$('notes').value,
       bagNumber:selectedBag?.number, finishedOn:action === 'move' ? localDate() : undefined,

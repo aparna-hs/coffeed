@@ -1,4 +1,13 @@
 export const token = () => crypto.randomUUID().replaceAll('-', '');
+export const digest = key => crypto.subtle.digest('SHA-256',new TextEncoder().encode(key));
+
+export function acceptedPrint(printed,draft) {
+  if (printed) return JSON.parse(printed);
+  // Before purchase_print, automatic labels kept only the accepted submission receipt.
+  const receipt = JSON.parse(draft)?.receipt;
+  return receipt ? JSON.parse(receipt).coffee : null;
+}
+
 export const json = (value, status = 200, headers = {}) => Response.json(value, {
   status, headers: { 'Cache-Control': 'private, no-store', ...headers }
 });

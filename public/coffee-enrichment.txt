@@ -1,0 +1,74 @@
+Coffeed · coffee-enrichment · v3
+
+Setup guide for Muse. This is an add-on to an existing private Coffeed connector,
+not a replacement for the coffee-bag skill. Apply only with owner approval.
+
+1. Keep the current Coffeed host, credential binding, redirect refusal, photo
+   permissions, coffee-bag skill and label helper commands. Never request, display,
+   copy or log credentials, use the household login, or send credentials to a
+   research site. If the connector cannot use the existing secure credential
+   on the same host, stop and tell the owner.
+
+2. Add or update four commands in the existing custom.coffeed helper, using its authenticated
+   JSON request function with the same fixed host. The following branches fit
+   inside main(argv) before the final unknown-command branch in coffeed.py:
+
+        elif cmd == "library" and len(argv) in (1, 2):
+            if len(argv) == 2 and not re.fullmatch(r"[1-9][0-9]*", argv[1]):
+                return 2
+            cursor = "?after=" + argv[1] if len(argv) == 2 else ""
+            with request("GET", "/api/library/coffees" + cursor) as r:
+                print(json.dumps(read_json_response(r)))
+        elif cmd == "coffee" and len(argv) == 2:
+            if not re.fullmatch(r"[1-9][0-9]*", argv[1]):
+                return 2
+            with request("GET", "/api/library/coffees/" + argv[1]) as r:
+                print(json.dumps(read_json_response(r)))
+        elif cmd == "research-claim" and len(argv) in (1, 2):
+            payload = {}
+            if len(argv) == 2:
+                if not JOB_RE.fullmatch(argv[1]):
+                    return 2
+                payload["afterLabel"] = argv[1]
+            with request("POST", "/api/muse/enrichment/claim", payload) as r:
+                print(json.dumps(read_json_response(r)))
+        elif cmd == "research-submit" and len(argv) == 3:
+            job, path = argv[1:]
+            if not JOB_RE.fullmatch(job):
+                return 2
+            with open(path, encoding="utf-8") as f:
+                payload = json.load(f)
+            with request("POST", f"/api/muse/enrichment/{job}", payload) as r:
+                print(json.dumps(read_json_response(r)))
+
+   Document these commands separately from label operations. Test with
+   synthetic stub requests only. Use library and coffee for owner requests
+   like coffee recommendations or related articles; never on a timer.
+
+3. Install everything after the SKILL.md marker below (starting at the YAML
+   delimiter) as ~/workspace/custom-skills/coffee-enrichment/SKILL.md. Update
+   the existing worker prompt, keeping the same hook, schedule, status check,
+   credentials and delivery. No additional poll or model call while idle.
+
+   Use one wake for both skills:
+   - Claim labels first. Follow coffee-bag for the original and printed details.
+     Submit those immediately, before any photo processing or research.
+   - On successful submission, call research-claim LABEL_JOB once with the
+     same label handle. Pass only the returned research task to the new skill.
+     Keep the original and label handle exclusively for the shelf photo.
+   - Where supported, start research and local image processing concurrently
+     in isolated contexts. Otherwise prioritize research for up to five minutes
+     then process the shelf image. Preserve the 30-minute upload deadline.
+     A failed or empty lookup must never cancel the image. A failed photo
+     must never cancel research or cause label resubmission. Clean up files.
+   - Return to label claims. On a null label claim, run research-claim with no
+     argument. If labelsPending, resume labels. If null, finish. Otherwise
+     process one research task and return to the label check.
+   - Preserve label safety and failure rules. No browsing in the photo skill.
+     Stop on revoked access. Test with synthetic fixtures only and confirm
+     installation and whether isolation/parallelism is supported.
+
+   The owner can allow Muse in Coffee library and enable Coffee enrichment
+   under Muse labels. These are independent. Keep the same connector key.
+
+SKILL.md

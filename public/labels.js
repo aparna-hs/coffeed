@@ -12,7 +12,7 @@ Immediately call submit_bag_details with the claim handle. Confirm success befor
 For a separate disabled hook, check ${location.origin}/api/muse/status every 60 seconds without credentials. Wake on first true or false-to-true. Stay silent on errors. If still true after 30 minutes, retry once, then alert me if unresolved. Dry-run first. Do not enable the hook or submit drafts without my approval.`;
 }
 
-export function labelControls({request,showShelf,photoURL,coffeeName,localDate}) {
+export function labelControls({request,showShelf,photoURL,coffeeName,localDate,copy}) {
   let access, key, reviewing;
   const settings = $('labelAccess');
   const review = $('labelReview');
@@ -21,6 +21,7 @@ export function labelControls({request,showShelf,photoURL,coffeeName,localDate})
     $('autoLabels').checked = access.auto;
     $('hookOptions').hidden = !access.auto;
     $('hookLabels').checked = access.hook;
+    $('enrichCoffee').checked = !!access.enrichment;
   }
 
   function update(next) {
@@ -38,7 +39,8 @@ export function labelControls({request,showShelf,photoURL,coffeeName,localDate})
     settings.inert = true;
     $('accessError').textContent = $('copyStatus').textContent = '';
     try {
-      const result = await request('label-access',{action,auto:$('autoLabels').checked,hook:$('hookLabels').checked});
+      const result = await request('label-access',{action,auto:$('autoLabels').checked,hook:$('hookLabels').checked,
+        enrichment:$('enrichCoffee').checked,measurements:action === 'enrichment' && $('enrichCoffee').checked});
       if (action === 'enable') key = result.key;
       update({labelAccess:result,preview:!$('localLabels').hidden});
       showShelf(await request('shelf'));
@@ -50,17 +52,10 @@ export function labelControls({request,showShelf,photoURL,coffeeName,localDate})
     }
   }
 
-  async function copy(value, message) {
-    try {
-      await navigator.clipboard.writeText(value);
-      $('copyStatus').textContent = message;
-    } catch {
-      $('copyStatus').textContent = 'Allow clipboard access for Coffeed and try again.';
-    }
-  }
   $('labelSettings').onclick = () => settings.showModal();
   $('createKey').onclick = () => configure('enable');
   $('autoLabels').onchange = $('hookLabels').onchange = () => configure('auto');
+  $('enrichCoffee').onchange = () => configure('enrichment');
   $('revokeKey').onclick = () => {
     if (confirm('Revoke this key and cancel all pending requests? Received drafts and saved details will stay.')) configure('revoke');
   };
@@ -96,7 +91,8 @@ export function labelControls({request,showShelf,photoURL,coffeeName,localDate})
       definition.textContent = Array.isArray(display) ? display.join(', ') : display;
       facts.append(term,definition);
     }
-    $('aboutCoffee').hidden = !facts.childElementCount;
+    facts.hidden = !facts.childElementCount;
+    $('aboutCoffee').hidden = facts.hidden && !current.enrichment;
   }
 
   function labelInput(section,field,value) {

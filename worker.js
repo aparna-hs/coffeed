@@ -2,6 +2,8 @@ import { DurableObject } from 'cloudflare:workers';
 import { validClicks } from './public/grind.js';
 import {day, fail, json, token} from './shelf-utils.js';
 import {Labels} from './labels.js';
+import {Library} from './library.js';
+import {librarySpecification} from './library-api.js';
 import {specification} from './label-api.js';
 
 function text(data, key, max) {
@@ -36,18 +38,24 @@ function historyFor(row) {
     {...entry, id:`legacy-${entry.at}-${i}`, goTo:i === current, bagNumber:1});
 }
 
+function validSeconds(value) {
+  return typeof value === 'number' && value > 0 && value <= 600 && Number.isInteger(value * 10);
+}
+
 function recordBrew(history, brew, now, latest) {
   const {clicks, rating = '', goTo = false} = brew;
   if (!validClicks(clicks)) fail(400, 'Check the grind setting.');
   const date = day(brew.date,'brew',true);
   if (!['', 'good', 'bad'].includes(rating) || typeof goTo !== 'boolean') fail(400, 'Check the brew details.');
+  if (brew.seconds != null && !validSeconds(brew.seconds)) fail(400, 'Check the brew time.');
   const index = history.findIndex(entry => entry.id === brew.id);
   if (brew.id !== undefined && index < 0) fail(404, 'Brew not found.');
   const previous = history[index];
+  const seconds = brew.seconds === undefined ? previous?.seconds : brew.seconds;
   const bagNumber = brew.bagNumber ?? previous?.bagNumber ?? latest;
   if (!Number.isInteger(bagNumber) || bagNumber < 1 || bagNumber > latest) fail(400, 'Choose a bag for this brew.');
   const entry = {id:previous?.id ?? token(), at:previous?.at ?? now, clicks, date, rating, bagNumber,
-    note:text(brew,'note',600), label:text(brew,'label',40), goTo};
+    note:text(brew,'note',600), label:text(brew,'label',40), goTo, ...seconds != null && {seconds}};
   if (goTo) for (const other of history) other.goTo = false;
   if (previous) history[index] = entry;
   else history.unshift(entry);
@@ -64,20 +72,52 @@ export class CoffeeShelf extends DurableObject {
       CREATE TABLE IF NOT EXISTS purchases (
         coffee INTEGER NOT NULL REFERENCES bags(id) ON DELETE CASCADE, number INTEGER NOT NULL,
         purchased TEXT, roasted TEXT, finishedOn TEXT, finalClicks INTEGER, photo BLOB,
-        PRIMARY KEY(coffee, number));`);
+        PRIMARY KEY(coffee, number));
+      CREATE TABLE IF NOT EXISTS recipes (
+        coffee INTEGER NOT NULL, number INTEGER NOT NULL, dose REAL, yieldGrams REAL,
+        PRIMARY KEY(coffee,number),
+        FOREIGN KEY(coffee,number) REFERENCES purchases(coffee,number) ON DELETE CASCADE);
+      CREATE TABLE IF NOT EXISTS cleared_recipes (
+        coffee INTEGER NOT NULL, number INTEGER NOT NULL, PRIMARY KEY(coffee,number),
+        FOREIGN KEY(coffee,number) REFERENCES purchases(coffee,number) ON DELETE CASCADE);`);
     // Legacy coffee IDs and first photos stay in place. An edit timestamp isn't a purchase date.
     this.sql.exec(`INSERT INTO purchases (coffee,number,finalClicks)
       SELECT id,1,CASE WHEN finished THEN clicks END FROM bags
       WHERE NOT EXISTS (SELECT 1 FROM purchases WHERE coffee=bags.id)`);
     this.labels = new Labels(ctx.storage);
+    this.library = new Library(this.sql);
     this.revision = token();
   }
 
   purchases(id) {
-    return this.sql.exec(`SELECT p.number,p.purchased,p.roasted,p.finishedOn,p.finalClicks,w.weight,
+    return this.sql.exec(`SELECT p.number,p.purchased,p.roasted,p.finishedOn,p.finalClicks,w.weight,r.dose,r.yieldGrams,
+      e.result,c.number AS cleared,
       CASE WHEN p.number=1 THEN b.photo IS NOT NULL ELSE p.photo IS NOT NULL END AS image
       FROM purchases p JOIN bags b ON b.id=p.coffee LEFT JOIN bag_weights w ON w.coffee=p.coffee AND w.number=p.number
-      WHERE p.coffee=? ORDER BY p.number`, id).toArray().map(({weight,...p}) => weight ? {...p,netWeight:weight} : p);
+      LEFT JOIN recipes r ON r.coffee=p.coffee AND r.number=p.number
+      LEFT JOIN roaster_jobs e ON e.coffee=p.coffee AND e.number=p.number
+      LEFT JOIN cleared_recipes c ON c.coffee=p.coffee AND c.number=p.number
+      WHERE p.coffee=? ORDER BY p.number`, id).toArray().map(({weight,dose,yieldGrams,result,cleared,...p}) => {
+        const enrichment = JSON.parse(result);
+        return {...p, ...weight && {netWeight:weight}, ...dose && {dose}, ...yieldGrams && {yieldGrams},
+          ...enrichment?.matched && {enrichment},
+          ...enrichment?.recipe && !dose && !yieldGrams && !cleared && {fromRoaster:true}};
+      });
+  }
+
+  saveRecipe(id, number, {dose, yieldGrams}, previous) {
+    if (dose === undefined && yieldGrams === undefined) return;
+    const grams = [dose === undefined ? previous?.dose ?? null : dose,
+      yieldGrams === undefined ? previous?.yieldGrams ?? null : yieldGrams];
+    if (grams.some(g => g !== null && (!Number.isFinite(g) || g <= 0 || g > 1000 || !Number.isInteger(g*10)))) {
+      fail(400,'Use 0.1 to 1000 grams with at most one decimal place.');
+    }
+    this.sql.exec('INSERT OR REPLACE INTO recipes (coffee,number,dose,yieldGrams) VALUES (?,?,?,?)',id,number,...grams);
+    // Older clients wrote two nulls on every save, even for untouched bags.
+    if (grams.some(Boolean)) this.sql.exec('DELETE FROM cleared_recipes WHERE coffee=? AND number=?',id,number);
+    else if (previous?.dose || previous?.yieldGrams || previous?.fromRoaster) {
+      this.sql.exec('INSERT OR IGNORE INTO cleared_recipes VALUES (?,?)',id,number);
+    }
   }
 
   photo(id,number,shelf = false) {
@@ -91,6 +131,8 @@ export class CoffeeShelf extends DurableObject {
 
   savePhoto(id, number, photo) {
     if (photo === undefined) return;
+    this.labels.enrichment.invalidate(id,number);
+    this.sql.exec('DELETE FROM purchase_print WHERE coffee=? AND number=?',id,number);
     this.sql.exec('DELETE FROM shelf_photos WHERE coffee=? AND number=?',id,number);
     if (number === 1) this.sql.exec('UPDATE bags SET photo=? WHERE id=?',jpeg(photo),id);
     else this.sql.exec('UPDATE purchases SET photo=? WHERE coffee=? AND number=?',jpeg(photo),id,number);
@@ -98,7 +140,7 @@ export class CoffeeShelf extends DurableObject {
   }
 
   save(body, id, action) {
-    const old = id && this.sql.exec('SELECT version,clicks,history,finished FROM bags WHERE id=?', id).toArray()[0];
+    const old = id && this.sql.exec('SELECT name,roaster,version,clicks,history,finished FROM bags WHERE id=?', id).toArray()[0];
     if (id && !old) fail(404, 'This coffee has been removed.');
     if (old && old.version !== body.version) fail(409, 'Another device changed this coffee. Close and reopen it before editing.');
     const purchases = old ? this.purchases(id) : [];
@@ -113,6 +155,8 @@ export class CoffeeShelf extends DurableObject {
       this.sql.exec('INSERT INTO purchases (coffee,number,purchased,roasted,photo) VALUES (?,?,?,?,?)',
         id, latest+1, purchased, roasted, jpeg(body.photo));
       this.sql.exec('UPDATE bags SET finished=0,updated=?,version=version+1 WHERE id=?',now,id);
+      this.saveRecipe(id,latest+1,body);
+      if (this.labels.access().enrichment) this.labels.enrichment.include(id,latest+1);
       this.labels.photoChanged(id,latest+1,!!body.photo);
       return;
     }
@@ -148,6 +192,11 @@ export class CoffeeShelf extends DurableObject {
     }
     values.push(JSON.stringify(history), now);
     if (old) {
+      if (values[0] !== old.name || values[1] !== old.roaster) {
+        this.sql.exec('DELETE FROM roaster_jobs WHERE coffee=?',id);
+      } else if (roasted !== selected.roasted || body.labelDetails !== undefined) {
+        this.labels.enrichment.invalidate(id,number);
+      }
       this.sql.exec(`UPDATE bags SET name=?,roaster=?,notes=?,clicks=?,finished=?,history=?,updated=?,version=version+1 WHERE id=?`, ...values, id);
       this.sql.exec('UPDATE purchases SET purchased=?,roasted=? WHERE coffee=? AND number=?',purchased,roasted,id,number);
       if (body.labelDetails !== undefined || body.netWeight !== undefined) {
@@ -156,7 +205,9 @@ export class CoffeeShelf extends DurableObject {
     } else {
       id = this.sql.exec(`INSERT INTO bags (name,roaster,notes,clicks,finished,history,updated) VALUES (?,?,?,?,?,?,?) RETURNING id`, ...values).one().id;
       this.sql.exec('INSERT INTO purchases (coffee,number,purchased,roasted) VALUES (?,?,?,?)',id,1,purchased,roasted);
+      if (this.labels.access().enrichment) this.labels.enrichment.include(id,1);
     }
+    this.saveRecipe(id,number,body,selected);
     this.savePhoto(id,number,body.photo);
     if (body.finished !== !!old?.finished) {
       if (body.finished) this.labels.photoChanged(id,latest,false);
@@ -183,7 +234,8 @@ export class CoffeeShelf extends DurableObject {
 
   async fetch(req) {
     try {
-      const path = new URL(req.url).pathname;
+      const url = new URL(req.url);
+      const path = url.pathname;
       const post = req.method === 'POST';
       const preview = this.env.LOCAL_PREVIEW === 'yes';
       if (!post && req.method !== 'GET') fail(405, 'Unsupported method.');
@@ -191,13 +243,21 @@ export class CoffeeShelf extends DurableObject {
       const contentType = req.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
       if (post && contentType !== (upload ? 'image/jpeg' : 'application/json')) fail(415,upload ? 'Expected JPEG.' : 'Expected JSON.');
       if (post && Number(req.headers.get('content-length')) > 2_800_000) fail(413, 'Choose a smaller photo.');
+      if (path.startsWith('/api/library/')) {
+        if (post) fail(405,'The library is read-only.');
+        await this.library.authorize(req,this.labels);
+        if (path === '/api/library/coffees') return this.library.catalogue(url.searchParams.get('after') ?? '0');
+        const detail = /^\/api\/library\/coffees\/([1-9]\d*)$/.exec(path);
+        if (detail) return this.library.detail(Number(detail[1]),historyFor);
+        fail(404,'Unknown library operation.');
+      }
       if (path.startsWith('/api/muse/')) {
         if (!post && path === '/api/muse/status') return this.labels.status();
         const raw = upload ? await req.arrayBuffer() : post ? await req.text() : '';
         if (!upload && raw.length > 16000) fail(413,'Label draft too large.');
         await this.labels.authorize(req);
         const response = this.labels.connector(path,post,upload ? raw : post ? JSON.parse(raw) : null,(id,n)=>this.photo(id,n));
-        if (post) this.revision = token();
+        if (post && path !== '/api/muse/enrichment/claim') this.revision = token();
         return response;
       }
       if (req.headers.has('authorization')) fail(403,'Use a paired device.');
@@ -211,6 +271,11 @@ export class CoffeeShelf extends DurableObject {
         const invite = {code:token().slice(0,12), until:Date.now() + 600000};
         this.ctx.storage.kv.put('invite', invite);
         return json({ ...invite, preview });
+      }
+      if (post && path === '/api/library-access') {
+        const result = await this.library.configure(await req.json());
+        this.revision = token();
+        return json(result);
       }
       if (post && path === '/api/label-access') {
         const result = await this.labels.configure(await req.json());
@@ -240,7 +305,8 @@ export class CoffeeShelf extends DurableObject {
           return {...row, purchases, ...this.labels.forShelf(row.id), image:Number(purchases.some(p => p.image)),
             finished: !!row.finished, history: historyFor(row)};
         });
-      return json({ revision:this.revision, bags, preview, labelAccess:this.labels.access() }, 200, {ETag:`"${this.revision}"`});
+      return json({ revision:this.revision, bags, preview, labelAccess:this.labels.access(),
+        libraryAgents:this.library.agents() }, 200, {ETag:`"${this.revision}"`});
     } catch (error) {
       if (error instanceof Response) return error;
       if (error instanceof SyntaxError || error instanceof TypeError) return json({error:'Invalid request.'},400);
@@ -254,6 +320,7 @@ export default {
     const url = new URL(req.url);
     if (!url.pathname.startsWith('/api/')) return new Response('Not found', {status:404});
     if (url.pathname === '/api/muse/openapi.json' && req.method === 'GET') return json(specification(url.origin));
+    if (url.pathname === '/api/library/openapi.json' && req.method === 'GET') return json(librarySpecification(url.origin));
     const origin = req.headers.get('origin');
     if (origin && origin !== url.origin) return json({error:'Unknown origin.'},403);
     return env.SHELF.getByName('household').fetch(req);

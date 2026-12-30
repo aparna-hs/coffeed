@@ -4,9 +4,12 @@ node_modules/
 .env*
 dist/
 .DS_Store
-/gaggia_pic.jpg
-/coffee-cup.jpg
-/bean1.jpg
-/bean2.jpg
+# Raw exports, household photos and local previews never belong in a public checkout.
+/coffeed-export/
+/*.jpg
+/*.jpeg
+/*.png
+/*.heic
+/*.webp
 /public/station.png
 /STATUS.md

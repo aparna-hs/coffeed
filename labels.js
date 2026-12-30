@@ -1,7 +1,7 @@
-import {day, fail, json, token} from './shelf-utils.js';
+import {day, digest, fail, json, token} from './shelf-utils.js';
+import {Enrichment} from './enrichment.js';
 import {blankLabel, labelCase, labelFields, maxNotes} from './public/label-fields.js';
 
-const digest = key => crypto.subtle.digest('SHA-256', new TextEncoder().encode(key));
 const retryMinutes = [30,120];
 const shelfUploadWindow = 30 * 60 * 1000;
 
@@ -82,14 +82,18 @@ export class Labels {
       CREATE TABLE IF NOT EXISTS bag_weights (
         coffee INTEGER, number INTEGER, weight TEXT NOT NULL, PRIMARY KEY(coffee,number),
         FOREIGN KEY(coffee,number) REFERENCES purchases(coffee,number) ON DELETE CASCADE);`);
+    this.enrichment = new Enrichment(storage);
   }
 
   access() {
     const access = this.storage.kv.get('labelAccess');
-    return {enabled:!!access, auto:access?.auto ?? false, hook:!!access?.hook};
+    return {enabled:!!access, auto:access?.auto ?? false, hook:!!access?.hook,
+      ...access?.library && {library:true},
+      ...access?.enrichment && {enrichment:true},
+      ...access?.measurements && {measurements:true}};
   }
 
-  async configure({action,auto,hook}) {
+  async configure({action,auto,hook,enrichment,measurements,library}) {
     if (action === 'enable') {
       const key = 'cfd_'+token()+token();
       const hash = await digest(key);
@@ -100,8 +104,19 @@ export class Labels {
     if (action === 'revoke') {
       this.storage.transactionSync(() => {
         this.storage.kv.delete('labelAccess');
+        this.enrichment.cancel();
         this.sql.exec('DELETE FROM shelf_uploads');
         this.sql.exec('DELETE FROM label_jobs WHERE draft IS NULL');
+      });
+    } else if (action === 'library' && typeof library === 'boolean' && this.access().enabled) {
+      const current = this.storage.kv.get('labelAccess');
+      this.storage.kv.put('labelAccess',{...current,library});
+    } else if (action === 'enrichment' && typeof enrichment === 'boolean' && this.access().enabled) {
+      this.storage.transactionSync(() => {
+        const current = this.storage.kv.get('labelAccess');
+        const share = enrichment && measurements === true;
+        if (!enrichment || (current.measurements && !share)) this.enrichment.cancel();
+        this.storage.kv.put('labelAccess',{...current,enrichment,measurements:share});
       });
     } else if (action === 'auto' && typeof auto === 'boolean' && this.access().enabled) {
       this.storage.kv.put('labelAccess',{...this.storage.kv.get('labelAccess'),auto,hook:auto && hook === true});
@@ -136,7 +151,9 @@ export class Labels {
   }
 
   status() {
-    return json({pending:this.access().hook && this.due(1,Date.now()).length > 0});
+    const access = this.access();
+    return json({pending:access.hook && (this.due(1,Date.now()).length > 0 ||
+      !!(access.enrichment && this.enrichment.due(Date.now())))});
   }
 
   claim() {
@@ -154,6 +171,21 @@ export class Labels {
   }
 
   connector(path, post, body, getPhoto) {
+    if (post && path === '/api/muse/enrichment/claim') {
+      const access = this.access();
+      if (!access.enrichment) return json({job:null});
+      if (body.afterLabel !== undefined && (typeof body.afterLabel !== 'string' || !/^[a-f0-9]{32}$/.test(body.afterLabel))) {
+        fail(400,'Check the label claim.');
+      }
+      if (!body.afterLabel && this.due(1,Date.now()).length) return json({job:null,labelsPending:true});
+      return json(this.enrichment.claim(body.afterLabel,access.measurements,access.library));
+    }
+    const research = /^\/api\/muse\/enrichment\/([a-f0-9]{32})$/.exec(path);
+    if (post && research) {
+      const access = this.access();
+      if (!access.enrichment) fail(403,'Coffee enrichment is off.');
+      return this.enrichment.submit(research[1],body,access.measurements);
+    }
     if (post && path === '/api/muse/claim') return json(this.claim());
     if (!post && path === '/api/muse/pending') {
       const jobs = this.due(20,Date.now());
@@ -250,6 +282,7 @@ export class Labels {
       if (value?.length && !saved[key]?.length) saved[key] = value;
     }
     this.sql.exec('INSERT OR REPLACE INTO coffee_labels (coffee,details) VALUES (?,?)',id,JSON.stringify(saved));
+    this.enrichment.recordPrint(id,current.number,details.coffee);
     this.sql.exec('UPDATE bags SET name=?,roaster=?,updated=?,version=version+1 WHERE id=?',
       coffee.name || name || '',coffee.roaster || roaster || '',Date.now(),id);
     if (roast_date && !current.roasted) this.sql.exec('UPDATE purchases SET roasted=? WHERE coffee=? AND number=?',roast_date,id,current.number);

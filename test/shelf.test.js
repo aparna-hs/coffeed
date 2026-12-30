@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {unstable_dev} from 'wrangler';
 import sharp from 'sharp';
-import {parseGrind, setting} from '../public/grind.js';
+import {parseGrind, predictedGrind, setting} from '../public/grind.js';
 import {blankLabel} from '../public/label-fields.js';
 
 test('J-Ultra notation and click boundaries', () => {
@@ -42,6 +42,223 @@ async function pairedPhones(t) {
   assert.equal((await request('join','',{code})).status,403);
   return {request,phoneA,phoneB,worker};
 }
+
+const roasterResult = {matched:true,url:'https://example.org/espresso',seasonal:false,story:'A cooperative lot.',
+  recipe:{dose:19,yieldGrams:null,ratio:2,seconds:'28-32',temperatureC:'94-94.5'}};
+
+async function researchShelf(t) {
+  const {request,phoneA,phoneB,worker} = await pairedPhones(t);
+  const ok = async promise => {
+    const response = await promise;
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const household = (path,data)=>ok(request(path,phoneA,data));
+  const {key} = await household('label-access',{action:'enable'});
+  const muse = (path,data)=>request('muse/'+path,'',data,{authorization:'Bearer '+key});
+  const toggle = enrichment=>household('label-access',{action:'enrichment',enrichment});
+  const claim = ()=>ok(muse('enrichment/claim',{}));
+  const submit = (job,data)=>muse('enrichment/'+job,data);
+  const status = async ()=>(await ok(request('muse/status'))).pending;
+  const uploadPhoto = (job,body)=>worker.fetch('/api/muse/jobs/'+job+'/shelf-photo',{
+    method:'POST',body,headers:{authorization:'Bearer '+key,'content-type':'image/jpeg'}});
+  return {ok,household,muse,toggle,claim,submit,status,request,phoneB,uploadPhoto};
+}
+
+test('new labels get their own lookup before the photo; predictions are not brews', async t => {
+  const {ok,household,muse,claim,submit,status,uploadPhoto,request,phoneB} = await researchShelf(t);
+  await household('label-access',{action:'auto',auto:true,hook:true});
+  const base = {finished:false,clicks:null,roaster:'Sample',notes:'Private'};
+  for (const [name,dose,yieldGrams,clicks,seconds] of [['One',18.5,37,152,28],['Two',17,42,128,29]]) {
+    await household('bags',{...base,name,dose,yieldGrams,
+      brew:{date:'2026-05-12',note:'Private brew',label:'Private label',clicks,seconds}});
+  }
+  const enable = await household('label-access',{action:'enrichment',enrichment:true,measurements:true});
+  assert.equal(Object.hasOwn(enable,'canBackfill'),false);
+  assert.equal((await request('label-access',phoneB,{action:'backfill'})).status,400);
+  assert.equal(await status(),false);
+  assert.deepEqual(await claim(),{job:null});
+  const photo = 'data:image/jpeg;base64,/9j/AA==';
+  const [target] = (await household('bags',{...base,photo,dose:17,yieldGrams:42})).bags;
+  const label = await ok(muse('claim',{}));
+  const scoped = afterLabel => ok(muse('enrichment/claim',{afterLabel}));
+  assert.deepEqual(await scoped(label.job),{job:null});
+  const details = blankLabel();
+  details.coffee.name = 'New edition';
+  await ok(muse('jobs/'+label.job+'/draft',details));
+  await household('bags',{...base,name:'Other due bag',photo});
+  assert.deepEqual(await claim(),{job:null,labelsPending:true});
+  assert.deepEqual(await scoped('f'.repeat(32)),{job:null});
+  const research = await scoped(label.job);
+  assert.equal(research.coffee.name,'New edition');
+  assert.deepEqual(research.grind,{target:{dose:17,yieldGrams:42},history:[
+    {dose:17,yieldGrams:42,clicks:128,seconds:29},{dose:18.5,yieldGrams:37,clicks:152,seconds:28}
+  ]});
+  assert.equal(JSON.stringify(research).includes('Private'),false);
+  assert.deepEqual(await scoped(label.job),{job:null});
+  const prediction = {clicks:128,dose:17,yieldGrams:42,reason:'A similar shot took 29 s.'};
+  for (const invalid of [{clicks:500},{clicks:'128'},{reason:''},{note:'private'}]) {
+    assert.equal((await submit(research.job,{...roasterResult,prediction:{...prediction,...invalid}})).status,400);
+  }
+  await ok(submit(research.job,{...roasterResult,prediction}));
+  const jpeg = await sharp({create:{width:1200,height:1560,channels:3,background:'white'}}).jpeg().toBuffer();
+  assert.deepEqual(await ok(uploadPhoto(label.job,jpeg)),{stored:true});
+  const get = async ()=>(await household('shelf')).bags.find(bag=>bag.id===target.id);
+  const predicted = await get();
+  assert.equal(setting(predictedGrind(predicted,predicted.purchases[0]).clicks),'1.2.8');
+  assert.equal(predictedGrind(predicted,{dose:17,yieldGrams:34}),null);
+  assert.deepEqual(predicted.history,[]);
+  assert.equal(predicted.clicks,null);
+  await household(`bags/${target.id}/brew`,{version:predicted.version,brew:{date:'2026-06-01',clicks:115,seconds:29}});
+  const brewed = await get();
+  assert.equal(predictedGrind(brewed,brewed.purchases[0]),null);
+  assert.equal(brewed.history.length,1);
+  assert.equal(brewed.history[0].clicks,115);
+  const other = await ok(muse('claim',{}));
+  await ok(muse('jobs/'+other.job+'/draft',details));
+  const otherLookup = await claim();
+  await ok(submit(otherLookup.job,{matched:false}));
+  assert.equal(await status(),false);
+  assert.deepEqual(await claim(),{job:null});
+});
+
+test('enabling research skips existing bags, even after edits, but includes a new purchase',async t=>{
+  const {household,claim,status,toggle} = await researchShelf(t);
+  const old = {name:'Existing',roaster:'Sample',finished:false,clicks:null};
+  const [first] = (await household('bags',old)).bags;
+  const path = `bags/${first.id}/`;
+  await household('label-access',{action:'auto',auto:true,hook:true});
+  await toggle(true);
+  assert.equal(await status(),false);
+  const [finished] = (await household(path+'edit',{...old,version:first.version,finished:true,
+    name:'Corrected',finishedOn:'2026-02-01'})).bags;
+  assert.deepEqual(await claim(),{job:null});
+  await household(path+'purchase',{version:finished.version,purchased:'2026-02-02',roasted:'2026-01-29'});
+  assert.equal(await status(),true);
+  assert.equal((await claim()).bag.roast_date,'2026-01-29');
+  assert.deepEqual(await claim(),{job:null});
+  await toggle(false);
+  await toggle(true);
+  assert.deepEqual(await claim(),{job:null});
+});
+
+test('roaster lookup protects user recipes on separate purchases and respects opt-out', async t => {
+  const {ok,household,toggle,claim,submit,status,request,phoneB} = await researchShelf(t);
+  const base = {name:'Garden',roaster:'Sample',finished:false,clicks:135,notes:'Private'};
+  await household('label-access',{action:'auto',auto:true,hook:true});
+  assert.equal(await status(),false);
+  assert.deepEqual(await claim(),{job:null});
+  await toggle(true);
+  const [first] = (await household('bags',{...base,dose:18,roasted:'2026-01-04'})).bags;
+  const path = `bags/${first.id}/`;
+  const edit = async (bag,data)=>(await household(path+'edit',{...base,version:bag.version,...data})).bags[0];
+  const finished = await edit(first,{finished:true,finishedOn:'2026-03-12'});
+  let [current] = (await household(path+'purchase',{version:finished.version,purchased:'2026-04-01'})).bags;
+  assert.equal((await request('muse/enrichment/claim',phoneB,{})).status,401);
+  assert.equal((await request('label-access','',{action:'enrichment',enrichment:true})).status,401);
+  assert.equal(await status(),true);
+  const [a,b] = await Promise.all([claim(),claim()]);
+  assert.ok(a.job && b.job && a.job !== b.job);
+  const older = a.bag.roast_date ? a : b;
+  const latest = older === a ? b : a;
+  assert.deepEqual(older,{job:older.job,coffee:{name:'Garden',roaster:'Sample'},bag:{roast_date:'2026-01-04',printed:null}});
+  assert.equal(latest.bag.printed,null);
+  assert.deepEqual(await claim(),{job:null});
+  assert.equal(await status(),false);
+  await ok(submit(older.job,roasterResult));
+  const latestRecipe = {...roasterResult,recipe:{...roasterResult.recipe,dose:17,yieldGrams:35,ratio:null}};
+  const tag = (await request('shelf',phoneB)).headers.get('etag');
+  for (const bad of [{url:'javascript:alert(1)'},{recipe:{...latestRecipe.recipe,dose:0}},{notes:'not allowed'},
+    {url:'https://example.org:8443/'},{story:'z'.repeat(401)},{recipe:{...latestRecipe.recipe,seconds:'110-90'}}]) {
+    assert.equal((await submit(latest.job,{...latestRecipe,...bad})).status,400);
+  }
+  await ok(submit(latest.job,latestRecipe));
+  await ok(submit(latest.job,latestRecipe));
+  assert.equal((await submit(latest.job,{matched:false})).status,409);
+  const [enriched] = (await ok(request('shelf',phoneB,undefined,{'if-none-match':tag}))).bags;
+  assert.deepEqual({...enriched,purchases:current.purchases},current);
+  const [one,two] = enriched.purchases;
+  assert.equal(one.dose,18);
+  assert.equal(one.yieldGrams,undefined);
+  assert.equal(one.fromRoaster,undefined);
+  assert.equal(one.enrichment.recipe.yieldGrams,38);
+  assert.equal(two.fromRoaster,true);
+  assert.equal(two.dose,undefined);
+  assert.equal(two.enrichment.recipe.yieldGrams,35);
+  current = await edit(enriched,{dose:null,yieldGrams:null});
+  assert.equal(current.purchases[1].fromRoaster,undefined);
+  assert.deepEqual(current.purchases[1].enrichment,two.enrichment);
+  current = await edit(current,{notes:'Edited'});
+  assert.equal(current.purchases[1].fromRoaster,undefined);
+  await toggle(false);
+  await toggle(true);
+  assert.deepEqual(await claim(),{job:null});
+  assert.equal((await household('shelf')).bags[0].notes,'Edited');
+});
+
+test('printed details take priority; research claims are scoped, cancellable and duplicate safe', async t => {
+  const {ok,household,muse,toggle,claim,submit,status} = await researchShelf(t);
+  await household('label-access',{action:'auto',auto:true,hook:true});
+  await toggle(true);
+  const base = {name:'Spring',roaster:'Cafe',clicks:null,finished:false};
+  const [old] = (await household('bags',base)).bags;
+  const [photo] = (await household('bags',{clicks:null,finished:false,photo:'data:image/jpeg;base64,/9j/AA=='})).bags;
+  assert.deepEqual(await claim(),{job:null,labelsPending:true});
+  const label = await ok(muse('claim',{}));
+  const lookup = await claim();
+  assert.equal(lookup.coffee.name,'Spring');
+  assert.equal((await muse('jobs/'+lookup.job+'/photo')).status,404);
+  assert.equal((await submit(label.job,roasterResult)).status,404);
+  const printed = blankLabel();
+  Object.assign(printed.coffee,{name:'COVE',roaster:'COAST',origin:'KENYA'});
+  await ok(muse('jobs/'+label.job+'/draft',printed));
+  assert.equal(await status(),true);
+  const cove = await claim();
+  assert.equal(cove.bag.printed.origin,'Kenya');
+  const [ready] = (await household('shelf')).bags;
+  await household(`bags/${photo.id}/edit`,{...ready,dose:18,yieldGrams:36});
+  await ok(submit(cove.job,roasterResult));
+  const bag = (await household('shelf')).bags[0].purchases[0];
+  assert.deepEqual([bag.dose,bag.yieldGrams,bag.fromRoaster],[18,36,undefined]);
+  await household(`bags/${old.id}/edit`,{...old,name:'Corrected'});
+  assert.equal((await submit(lookup.job,roasterResult)).status,404);
+  const corrected = await claim();
+  assert.equal(corrected.coffee.name,'Corrected');
+  await toggle(false);
+  assert.equal((await submit(corrected.job,roasterResult)).status,403);
+  await toggle(true);
+  assert.equal((await submit(corrected.job,roasterResult)).status,404);
+  assert.deepEqual(await claim(),{job:null});
+  await household('bags',{...base,name:'Next'});
+  const next = await claim();
+  await ok(submit(next.job,{matched:false}));
+  assert.deepEqual(await claim(),{job:null});
+  assert.equal(await status(),false);
+  await household('bags',{...base,name:'Last'});
+  const last = await claim();
+  await household('label-access',{action:'revoke'});
+  assert.equal((await submit(last.job,roasterResult)).status,401);
+  assert.equal(await status(),false);
+});
+
+test('recipes stay with each purchase', async t => {
+  const {request,phoneA} = await pairedPhones(t);
+  const save = async (path,data) => {
+    const response = await request(path,phoneA,data);
+    assert.equal(response.status,200);
+    return (await response.json()).bags[0];
+  };
+  const base = {name:'Test',clicks:null,finished:false};
+  let bag = await save('bags',{...base,dose:18.5,yieldGrams:37});
+  const path = `bags/${bag.id}/`;
+  assert.equal((await request(path+'edit',phoneA,{...base,version:bag.version,dose:-1})).status,400);
+  bag = await save(path+'edit',{...base,version:bag.version,finished:true,finishedOn:'2025-01-01'});
+  bag = await save(path+'purchase',{version:bag.version,purchased:'2025-01-02',dose:17});
+  assert.equal(bag.purchases[0].dose,18.5);
+  assert.equal(bag.purchases[1].yieldGrams,undefined);
+  bag = await save(path+'edit',{...base,version:bag.version,bagNumber:1,dose:null});
+  assert.deepEqual(bag.purchases.map(p=>[p.dose,p.yieldGrams]),[[undefined,37],[17,undefined]]);
+});
 
 test('two paired phones share bags; edits cannot silently overwrite each other', async t => {
   const {request,phoneA,phoneB} = await pairedPhones(t);
@@ -404,8 +621,8 @@ test('claimed shelf JPEG stays separate from its original and follows only that 
 test('physical bags keep separate photos, dates and brews in one coffee journal', async t => {
   const {request,phoneA,phoneB} = await pairedPhones(t);
   const jpeg = n => 'data:image/jpeg;base64,'+Buffer.from([255,216,255,224,n,255,217]).toString('base64');
-  const initial = {name:'Test coffee',roaster:'Test roaster',notes:'Shared',clicks:145,finished:false,
-    purchased:'2026-01-03',roasted:'2025-12-27',photo:jpeg(1),brew:{clicks:145,date:'2026-01-04',goTo:true}};
+  const initial = {name:'Test coffee',roaster:'Test roaster',notes:'Shared',clicks:151,finished:false,
+    purchased:'2026-01-03',roasted:'2025-12-27',photo:jpeg(1),brew:{clicks:151,date:'2026-01-04',goTo:true}};
   const one = async response => {
     assert.equal(response.status,200);
     const {bags} = await response.json();
@@ -434,11 +651,11 @@ test('physical bags keep separate photos, dates and brews in one coffee journal'
   assert.equal((await buy()).status,409);
   assert.equal(again.finished,false);
   assert.equal(again.id,coffee.id);
-  assert.equal(again.clicks,145);
+  assert.equal(again.clicks,151);
   assert.equal(again.notes,'Shared');
   assert.deepEqual(again.history,coffee.history);
   assert.deepEqual(again.purchases,[
-    {number:1,purchased:initial.purchased,roasted:initial.roasted,finishedOn:'2026-01-20',image:1,finalClicks:145},
+    {number:1,purchased:initial.purchased,roasted:initial.roasted,finishedOn:'2026-01-20',image:1,finalClicks:151},
     {number:2,purchased:newBag.purchased,roasted:newBag.roasted,finishedOn:null,image:1,finalClicks:null}
   ]);
   assert.equal((await request(path+'photo?bag=2')).status,401);
@@ -450,9 +667,9 @@ test('physical bags keep separate photos, dates and brews in one coffee journal'
   const logged = await one(await write('brew',{version:again.version,brew:trial}));
   assert.equal(logged.clicks,143);
   assert.deepEqual(logged.history.map(b=>b.bagNumber),[2,1]);
-  assert.equal(logged.purchases[0].finalClicks,145);
+  assert.equal(logged.purchases[0].finalClicks,151);
   const backdated = await one(await write('brew',{version:logged.version,
-    brew:{id:logged.history[1].id,date:'2026-01-05',clicks:145,note:'First bag'}}));
+    brew:{id:logged.history[1].id,date:'2026-01-05',clicks:151,note:'First bag'}}));
   assert.equal(backdated.history[1].bagNumber,1);
   const fixed = await one(await write('edit',{...backdated,bagNumber:1,roasted:'2025-12-26',photo:jpeg(3)}));
   assert.equal(fixed.purchases[0].roasted,'2025-12-26');
@@ -532,4 +749,232 @@ test('photo-only auto label fills blanks only and retries leave the bag unchange
   assert.deepEqual(kept.history,existing.history);
   assert.equal(kept.label.origin,'Guatemala');
   assert.equal(kept.labelJob,null);
+});
+
+test('optional brew seconds are validated, kept on omitted edits and cleared by null', async t => {
+  const {request,phoneA} = await pairedPhones(t);
+  const ok = async response => {
+    assert.equal(response.status,200);
+    return (await response.json()).bags[0];
+  };
+  const brew = {date:'2026-05-01',clicks:140,rating:'good',note:'',label:'',goTo:false};
+  assert.equal((await request('bags',phoneA,{name:'Seconds',clicks:null,finished:false,brew:{...brew,seconds:'28'}})).status,400);
+  let bag = await ok(await request('bags',phoneA,{name:'Seconds',clicks:null,finished:false,brew:{...brew,seconds:28.5}}));
+  assert.equal(bag.history[0].seconds,28.5);
+  const log = data => request('bags/'+bag.id+'/brew',phoneA,{version:bag.version,brew:data});
+  for (const invalid of [0,-1,600.1,28.55,'28',true,[28]]) {
+    assert.equal((await log({...brew,seconds:invalid})).status,400);
+  }
+  bag = await ok(await log({...brew,seconds:0.1}));
+  bag = await ok(await log({...brew,seconds:600}));
+  assert.deepEqual(bag.history.map(entry=>entry.seconds),[600,0.1,28.5]);
+  const target = bag.history[0];
+  bag = await ok(await log({...brew,id:target.id,note:'kept'}));
+  assert.equal(bag.history[0].seconds,600);
+  assert.equal(bag.history[0].note,'kept');
+  assert.equal((await log({...brew,id:target.id,seconds:'600'})).status,400);
+  bag = await ok(await log({...brew,id:target.id,seconds:null}));
+  assert.equal('seconds' in bag.history[0],false);
+  bag = await ok(await log({...brew,id:target.id}));
+  assert.equal('seconds' in bag.history[0],false);
+  assert.equal(bag.history[1].seconds,0.1);
+  const shelf = await ok(await request('shelf',phoneA));
+  assert.deepEqual(shelf.history,bag.history);
+});
+
+test('library agent keys are paired-only, read-only and independently revocable', async t => {
+  const {request,phoneB} = await pairedPhones(t);
+  const household = async (path,data)=>{
+    const response = await request(path,phoneB,data);
+    assert.equal(response.status,200);
+    return response.json();
+  };
+  const bearer = key => ({authorization:'Bearer '+key});
+  const read = (key,path='coffees') => request('library/'+path,'',undefined,bearer(key));
+  const {key:museKey} = await household('label-access',{action:'enable'});
+  assert.equal((await read(museKey)).status,403);
+  assert.equal((await request('library-access','',{action:'create',name:'Reader'})).status,401);
+  assert.equal((await request('label-access','',{action:'library',library:true})).status,401);
+  await household('label-access',{action:'library',library:true});
+  assert.equal((await read(museKey)).status,200);
+  await household('bags',{name:'Library coffee',roaster:'Sample',finished:false,clicks:null});
+
+  const reader = await household('library-access',{action:'create',name:'Reader one'});
+  const duplicate = await request('library-access',phoneB,{action:'create',name:'  READER ONE '});
+  assert.equal(duplicate.status,409);
+  assert.equal('key' in await duplicate.json(),false);
+  const other = await household('library-access',{action:'create',name:'Reader two'});
+  assert.equal(typeof reader.key,'string');
+  assert.ok(reader.key.length>40);
+  assert.equal(typeof other.key,'string');
+  const readerAgent = reader.agents.find(a=>a.name==='Reader one');
+  const otherAgent = other.agents.find(a=>a.name==='Reader two');
+  assert.ok(readerAgent && readerAgent.id);
+  assert.equal(reader.id,readerAgent.id);
+  assert.ok(otherAgent && otherAgent.id);
+  for (const agent of other.agents) assert.deepEqual(Object.keys(agent).sort(),['id','name']);
+  const blank = await request('library-access',phoneB,{action:'create',name:'   '});
+  assert.equal(blank.ok,false);
+
+  const shelf = await household('shelf');
+  assert.ok(shelf.libraryAgents.some(a=>a.id===readerAgent.id));
+  const shelfText = JSON.stringify(shelf);
+  assert.equal(shelfText.includes(reader.key)||shelfText.includes(other.key),false);
+
+  const listed = await read(reader.key);
+  assert.equal(listed.status,200);
+  const listBody = await listed.json();
+  assert.ok('equipment' in listBody && 'coffees' in listBody && 'next' in listBody);
+  const coffee = listBody.coffees[0];
+  assert.ok(coffee && coffee.id, 'library lists an existing coffee');
+  const detail = await read(reader.key,'coffees/'+encodeURIComponent(coffee.id));
+  assert.equal(detail.status,200);
+  const detailBody = await detail.json();
+  assert.equal(detailBody.id,coffee.id);
+  assert.equal(typeof detailBody.name,'string');
+
+  const detailPath = 'coffees/'+encodeURIComponent(coffee.id);
+  const unauthenticated = [
+    request('library/coffees',phoneB),
+    request('library/coffees'),
+    request('library/'+detailPath,phoneB),
+    request('library/'+detailPath),
+  ];
+  for (const response of unauthenticated) assert.equal((await response).status,401);
+
+  const key = reader.key;
+  const denied = [
+    request('library/coffees','',{name:'x'},bearer(key)),
+    request('muse/claim','',{},bearer(key)),
+    request('muse/jobs/'+'0'.repeat(32)+'/photo','',undefined,bearer(key)),
+    request('shelf','',undefined,bearer(key)),
+    request('share','',{},bearer(key)),
+    request('library-access','',{action:'create',name:'Escalate'},bearer(key)),
+  ];
+  for (const response of denied) assert.equal((await response).ok,false);
+
+  await household('library-access',{action:'revoke',id:readerAgent.id});
+  assert.equal((await read(reader.key)).status,401);
+  assert.equal((await read(other.key)).status,200);
+
+  await household('label-access',{action:'library',library:false});
+  assert.equal((await read(museKey)).status,403);
+  assert.equal((await read(other.key)).status,200);
+  await household('label-access',{action:'library',library:true});
+  assert.equal((await read(museKey)).status,200);
+
+  await household('label-access',{action:'revoke'});
+  assert.equal((await read(museKey)).status,401);
+  assert.equal((await read(other.key)).status,200);
+  const after = await household('shelf');
+  assert.ok(after.libraryAgents.some(a=>a.id===otherAgent.id));
+});
+
+test('library separates saved settings, physical purchases, accepted labels and private brew notes', async t => {
+  const {ok,household,muse,toggle,claim,submit,request} = await researchShelf(t);
+  const {key} = await household('library-access',{action:'create',name:'Finder'});
+  const get = path=>request('library/coffees'+path,'',undefined,{authorization:'Bearer '+key});
+  await household('label-access',{action:'auto',auto:true,hook:true});
+  await toggle(true);
+  const original = {name:'First',roaster:'Sample',notes:'Personal coffee note',finished:false,
+    dose:17,yieldGrams:34,clicks:131,photo:'data:image/jpeg;base64,/9j/AA==',
+    brew:{clicks:131,seconds:27,goTo:true,rating:'good',label:'Saved label',note:'Personal brew note',date:'2026-04-10'}};
+  const [first] = (await household('bags',original)).bags;
+  const path = `bags/${first.id}/`;
+  const {job} = await ok(muse('claim',{}));
+  const draft = blankLabel();
+  Object.assign(draft.coffee,{origin:'Region A',process:'Washed',roast_level:'Light',tasting_notes:['Citrus']});
+  Object.assign(draft.bag,{roast_date:'2026-04-01',net_weight:'250 g'});
+  await ok(muse('jobs/'+job+'/draft',draft));
+  const lookup = await claim();
+  await ok(submit(lookup.job,roasterResult));
+  const [labelled] = (await household('shelf')).bags;
+  const [finished] = (await household(path+'edit',{name:first.name,roaster:first.roaster,clicks:131,
+    version:labelled.version,finished:true,notes:original.notes,finishedOn:'2026-04-15'})).bags;
+  const [next] = (await household(path+'purchase',{version:finished.version,purchased:'2026-04-18',
+    roasted:'2026-04-16',dose:19,yieldGrams:44})).bags;
+  await household(path+'brew',{version:next.version,brew:{date:'2026-04-18',clicks:160,seconds:52,rating:'bad'}});
+  const before = await household('shelf');
+  const response = await get('');
+  assert.match(response.headers.get('cache-control'),/no-store/);
+  const {coffees,equipment,next:cursor} = await ok(response);
+  assert.equal(cursor,null);
+  assert.deepEqual(equipment,{machine:'Gaggia Classic E24',grinder:'1Zpresso J-Ultra'});
+  assert.equal(coffees[0].bagCount,2);
+  assert.deepEqual(coffees[0].grind,{bagNumber:1,clicks:131,setting:'1.3.1',goTo:true,
+    dose:17,yieldGrams:34,seconds:27,rating:'good'});
+  assert.doesNotMatch(JSON.stringify(coffees),/Personal|Saved label|history|purchases/);
+  const detail = await ok(get('/'+first.id));
+  assert.equal(detail.label.origin,'Region A');
+  assert.equal(detail.purchases[0].printed.process,'Washed');
+  assert.equal(detail.purchases[0].netWeight,'250 g');
+  assert.equal(detail.purchases[0].finalClicks,131);
+  assert.equal(detail.purchases[0].enrichment.url,roasterResult.url);
+  assert.equal(detail.purchases[1].printed,null);
+  assert.equal(detail.purchases[1].enrichment,null);
+  assert.equal(detail.purchases[1].dose,19);
+  assert.equal(detail.notes,original.notes);
+  assert.equal(detail.history[0].bagNumber,2);
+  assert.equal(detail.history[1].note,original.brew.note);
+  assert.equal(detail.history[1].label,original.brew.label);
+  assert.equal(detail.history[1].seconds,27);
+  assert.equal(/photo|image|labelJob|draft|handle|libraryAgents|cfl_|cfd_|revision|version/i.test(JSON.stringify([coffees,detail])),false);
+  assert.equal((await get('/'+first.id+'/photo')).status,404);
+  assert.equal((await get('/999')).status,404);
+  assert.equal((await get('?after=oops')).status,400);
+  assert.equal((await household('shelf')).revision,before.revision);
+});
+
+test('named grind references use the library only with permission and never create brews', async t => {
+  const {ok,household,claim,submit} = await researchShelf(t);
+  const base = {roaster:'Example',finished:false,clicks:null};
+  const [preferred] = (await household('bags',{...base,name:'Preferred',dose:16,yieldGrams:40,clicks:118,
+    brew:{date:'2026-01-01',clicks:118,goTo:true,rating:'good',seconds:26,note:'Private'}})).bags;
+  await household(`bags/${preferred.id}/brew`,{version:preferred.version,
+    brew:{date:'2026-01-02',clicks:125,seconds:22}});
+  await household('bags',{...base,name:'Sparse',clicks:143});
+  await household('bags',{...base,name:'Rejected',clicks:102,dose:16,yieldGrams:40,
+    brew:{date:'2026-01-04',clicks:102,goTo:true,rating:'bad'}});
+  await household('label-access',{action:'enrichment',enrichment:true,measurements:true});
+  await household('label-access',{action:'library',library:true});
+  const target = {...base,name:'New',dose:16,yieldGrams:40};
+  const [fresh] = (await household('bags',target)).bags;
+  const research = await claim();
+  assert.deepEqual(research.grind.history.map(h=>h.name),['Preferred','Sparse']);
+  const [best,sparse] = research.grind.history;
+  assert.deepEqual(best,{id:preferred.id,name:'Preferred',roaster:'Example',bagNumber:1,goTo:true,
+    clicks:118,setting:'1.1.8',dose:16,yieldGrams:40,seconds:26,rating:'good'});
+  assert.equal(sparse.dose,null);
+  assert.equal(sparse.clicks,143);
+  assert.equal(JSON.stringify(research).includes('Private'),false);
+  const prediction = {clicks:119,dose:16,yieldGrams:40,reason:'A similar preferred recipe took 26 s.'};
+  await ok(submit(research.job,{...roasterResult,prediction}));
+  const [saved] = (await household('shelf')).bags;
+  assert.equal(saved.id,fresh.id);
+  assert.deepEqual(saved.history,[]);
+  assert.equal(saved.clicks,null);
+  assert.deepEqual(predictedGrind(saved,saved.purchases[0]),prediction);
+  await household('label-access',{action:'library',library:false});
+  await household('bags',{...target,name:'Second'});
+  const anonymous = await claim();
+  assert.ok(anonymous.grind.history.length);
+  for (const sample of anonymous.grind.history) assert.deepEqual(Object.keys(sample).sort(),['clicks','dose','seconds','yieldGrams']);
+});
+
+test('library catalogue pages active and finished coffees and exposes only two reads in its schema',async t=>{
+  const {request,household,ok} = await researchShelf(t);
+  const spec = await ok(request('library/openapi.json'));
+  assert.deepEqual(Object.keys(spec.paths),['/api/library/coffees','/api/library/coffees/{id}']);
+  for (const operation of Object.values(spec.paths)) assert.deepEqual(Object.keys(operation),['get']);
+  const {key} = await household('library-access',{action:'create',name:'Reader'});
+  const list = (after='')=>ok(request('library/coffees'+after,'',undefined,{authorization:'Bearer '+key}));
+  assert.deepEqual((await list()).coffees,[]);
+  for (let i=0;i<21;i++) await household('bags',{name:`Sample ${i}`,roaster:'Example',finished:i===0,clicks:null});
+  const first = await list();
+  assert.equal(first.coffees.length,20);
+  assert.equal(first.coffees[0].finished,true);
+  assert.equal(first.coffees[0].grind,null);
+  const last = await list('?after='+first.next);
+  assert.deepEqual(last.coffees.map(c=>c.name),['Sample 20']);
+  assert.equal(last.next,null);
 });

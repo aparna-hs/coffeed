@@ -77,6 +77,7 @@ h2{font-size:32px}
 #dates{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;grid-column:1/-1}
 #dates label{min-width:0}
 #dates input{min-width:0;min-height:46px;padding-inline:9px;appearance:none}
+#recipeSource{grid-column:1/-1;color:var(--accent);margin-top:-6px}
 #purchaseTitle{font-size:16px;font-weight:600;margin-bottom:16px;overflow-wrap:anywhere;color:var(--accent)}
 .datesOnly .names,.datesOnly #coffeeNotes{display:none}
 .datesOnly #dates{grid-column:auto;grid-template-columns:minmax(0,1fr)}
@@ -133,6 +134,11 @@ input::placeholder,textarea::placeholder{color:#8c8077}
 #purchases .lucide-chevron-right{width:16px;margin-left:auto;color:var(--muted)}
 #purchases[open] summary .lucide-chevron-right{transform:rotate(90deg)}
 #purchases small{display:block;white-space:pre-line;font-size:13px;margin-top:2px}
+#bagDates span{display:inline-block;color:var(--accent);font-size:12px;font-weight:600;margin-left:8px}
+#prediction{margin:-8px 0 16px}
+#prediction summary{color:var(--accent);cursor:pointer;font-size:15px;font-weight:650;line-height:44px}
+#predictedGrind{margin-left:8px;font:560 21px var(--display);vertical-align:middle}
+#prediction p{font-size:14px;color:var(--muted);overflow-wrap:anywhere;padding-bottom:6px}
 #bagHistory{padding:0 14px}
 #bagHistory button{width:100%;padding-inline:0;border-top:1px solid var(--line);font-size:14px}
 #bagHistory .thumb{width:45px;height:60px;border-radius:9px}
@@ -167,9 +173,10 @@ input::placeholder,textarea::placeholder{color:#8c8077}
 #brewDetails{display:grid;gap:14px}
 #brewDetails:has(#brewActions[hidden]){gap:12px}
 #editor:has(#bagDetails[hidden]) .grinder{margin-top:0}
-.brewMeta{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;font-size:14px;font-weight:670}
-#brewDate{min-width:0;height:46px;appearance:none;text-align:left}
-#rating{display:flex;gap:6px;margin-top:5px}
+.brewMeta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:end}
+.brewRating{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;font-weight:670;flex-wrap:wrap}
+.brewMeta input{min-width:0;height:46px;appearance:none;text-align:left}
+#rating{display:flex;gap:6px}
 #rating button{border:1px solid var(--line);border-radius:12px;height:46px;padding:0 12px;gap:6px}
 #rating .lucide{width:17px}
 #rating [data-rating=good][aria-pressed=true],.verdict[data-rating=good]{color:var(--accent);background:#dcefd8;border-color:#609b70}
@@ -191,13 +198,22 @@ footer button{width:100%}
 #shareBody{padding-bottom:32px;text-align:center;line-height:1.6}
 #shareBody img{display:block;width:min(100%,240px);margin:16px auto}
 #shareBody b{display:block;letter-spacing:2px;background:var(--paper);padding:10px;margin-bottom:12px;user-select:all}
-#labelSettings{display:flex;margin:10px auto 0;color:var(--accent)}
-#labelSettings .lucide{width:16px}
-#labelAccess .body{font-size:15px;color:var(--muted);padding-bottom:calc(22px + env(safe-area-inset-bottom))}
-#labelAccess p:not(:empty){margin-bottom:16px}
-#labelAccess .pin{border-top:1px solid var(--line);padding-top:16px;color:var(--ink)}
-#labelAccess small{display:block;margin:4px 0 18px;font-size:13px}
-#labelAccess .primary,#labelAccess .outline{width:100%}
+.connections{display:flex;justify-content:center;gap:20px;flex-wrap:wrap;margin:10px auto 0;color:var(--accent)}
+.connections .lucide,#addAgent .lucide{width:16px}
+:is(#labelAccess,#libraryAccess) .body{font-size:15px;color:var(--muted);padding-bottom:calc(22px + env(safe-area-inset-bottom))}
+:is(#labelAccess,#libraryAccess) p:not(:empty){margin-bottom:16px}
+:is(#labelAccess,#libraryAccess) .pin{border-top:1px solid var(--line);padding-top:16px;color:var(--ink)}
+:is(#labelAccess,#libraryAccess) small{display:block;margin:4px 0 18px;font-size:13px}
+:is(#labelAccess,#libraryAccess) :is(.primary,.outline){width:100%}
+#libraryMuse{margin-bottom:18px}
+#libraryAgents>div,#agentForm>div{display:flex;align-items:center;justify-content:space-between;gap:14px}
+#libraryAgents>div{border-top:1px solid var(--line);padding:5px 0;color:var(--ink);overflow-wrap:anywhere}
+#libraryAgents button{flex-shrink:0}
+#agentForm,#agentSetup{border-top:1px solid var(--line);padding-top:16px;color:var(--ink)}
+#agentForm>div,#agentSetup .primary{margin-top:12px}
+#agentForm .primary{width:auto;padding-inline:16px}
+#libraryNotice,#addAgent,#libraryAccess .outline{color:var(--accent)}
+#libraryNotice:not(:empty),#libraryError:not(:empty){margin-top:12px}
 #manageLabels .primary,#manageLabels .outline{margin-bottom:14px}
 #copyStatus,#reviewCoffee{color:var(--accent);font-weight:650}
 #localLabels{background:var(--paper);padding:12px;border-radius:12px}
@@ -210,6 +226,12 @@ footer button{width:100%}
 #coffeeFacts{display:grid;grid-template-columns:auto 1fr;gap:8px 15px;font-size:14px;margin:4px 0 16px}
 #coffeeFacts dt{color:var(--muted)}
 #coffeeFacts dd{margin:0;overflow-wrap:anywhere}
+.roaster{border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.roaster summary{padding:11px 0;cursor:pointer;color:var(--accent);font-weight:650}
+.roaster div{display:grid;gap:6px;color:var(--muted);padding-bottom:10px}
+.roaster b{color:var(--ink);font-size:16px}
+.roaster a{color:var(--accent);font-weight:600;padding:6px 0;text-underline-offset:3px}
+#bagRoaster{margin-top:14px}
 #reviewForm{display:flex;flex-direction:column;max-height:inherit}
 #reviewForm .body{overflow:auto;font-size:14px;color:var(--muted);overscroll-behavior:contain}
 #reviewCoffee{font-size:16px;overflow-wrap:anywhere}
@@ -291,7 +313,8 @@ footer button{width:100%}
   #management button{font-size:13px;gap:5px}
   #journalFinish{font-size:13px;gap:5px}
   #journal footer .primary{padding:0 10px;gap:5px;font-size:15px}
-  .brewMeta{grid-template-columns:1fr}
+  .brewMeta small{display:none}
+  #rating{flex:1}
   #rating button{flex:1}
   #beanPhoto{display:none}
   .thumb{width:53px;height:74px}
