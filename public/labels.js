@@ -91,8 +91,7 @@ export function labelControls({request,showShelf,photoURL,coffeeName,localDate,c
       definition.textContent = Array.isArray(display) ? display.join(', ') : display;
       facts.append(term,definition);
     }
-    facts.hidden = !facts.childElementCount;
-    $('aboutCoffee').hidden = facts.hidden && !current.enrichment;
+    $('aboutCoffee').hidden = !facts.childElementCount;
   }
 
   function labelInput(section,field,value) {

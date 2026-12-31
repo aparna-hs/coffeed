@@ -10,7 +10,7 @@ The lead Droid keeps STATUS.md short and current. After a meaningful milestone o
 
 - Coffeed is a mobile-first shared espresso journal for two people. Keep adding a coffee simple: a photo alone is enough. No per-bag Muse action should be required after household opt-in.
 - A coffee can have multiple physical purchases. Keep roast dates, weights and source photos tied to their own bag. A reused shelf cover is not evidence about a new bag.
-- Keep Add coffee photo-first, with optional details collapsed. Open the journal with available details expanded. Keep Muse labels settings accessible.
+- Keep Add coffee photo-first, with optional details collapsed. Start journal details closed, with coffee facts, roaster information and grind suggestions independently accessible. Keep Muse labels settings accessible.
 - Submit printed details before processing the optional shelf image. Use the same claim and retained original for the separate shelf JPEG within 30 minutes of label submission. Never delay or undo details because a photo fails.
 - Treat live records as real household data. The test reset is complete; never repeat it as setup or validation.
 - With automatic sharing enabled, fill only empty label fields from Muse without review. Keep manual review for manual mode. Normalize uppercase printed text locally, not through another model call. Never overwrite existing details, photos, personal notes, grinder settings or brews with connector data. Follow [the coffee-bag skill](skills/coffee-bag/SKILL.md).

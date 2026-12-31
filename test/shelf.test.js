@@ -109,11 +109,16 @@ test('new labels get their own lookup before the photo; predictions are not brew
   assert.equal(predictedGrind(predicted,{dose:17,yieldGrams:34}),null);
   assert.deepEqual(predicted.history,[]);
   assert.equal(predicted.clicks,null);
-  await household(`bags/${target.id}/brew`,{version:predicted.version,brew:{date:'2026-06-01',clicks:115,seconds:29}});
+  await household(`bags/${target.id}/brew`,{version:predicted.version,brew:{date:'2026-06-01',clicks:115,seconds:29,rating:'bad'}});
   const brewed = await get();
   assert.equal(predictedGrind(brewed,brewed.purchases[0]),null);
   assert.equal(brewed.history.length,1);
   assert.equal(brewed.history[0].clicks,115);
+  assert.equal(brewed.history[0].rating,'bad');
+  assert.deepEqual(brewed.purchases[0].enrichment,predicted.purchases[0].enrichment);
+  const {key} = await household('library-access',{action:'create',name:'Reference reader'});
+  const library = await ok(request(`library/coffees/${target.id}`,'',undefined,{authorization:'Bearer '+key}));
+  assert.deepEqual(library.purchases[0].enrichment,predicted.purchases[0].enrichment);
   const other = await ok(muse('claim',{}));
   await ok(muse('jobs/'+other.job+'/draft',details));
   const otherLookup = await claim();

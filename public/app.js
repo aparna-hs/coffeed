@@ -173,8 +173,7 @@ function weights(purchase) {
   return purchase?.fromRoaster ? purchase.enrichment.recipe : purchase;
 }
 
-function recipe(purchase) {
-  const {dose,yieldGrams} = weights(purchase);
+function recipe({dose,yieldGrams}) {
   return [dose && `${dose} g in`, yieldGrams && `${yieldGrams} g out`].filter(Boolean).join(' → ');
 }
 
@@ -205,27 +204,48 @@ function showRoaster(panel, purchase) {
   link.rel = 'noopener noreferrer';
 }
 
+function showPrediction(panel, guess, startingPoint = false) {
+  panel.hidden = !guess;
+  if (!guess) {
+    panel.open = false;
+    return;
+  }
+  const fromJournal = guess.source === 'journal';
+  panel.querySelector('summary span').textContent = startingPoint ? 'Predicted grind' :
+    fromJournal ? 'Grind suggestion' : 'Original grind suggestion';
+  const grind = setting(guess.clicks);
+  const badge = panel.querySelector('summary strong');
+  badge.hidden = !startingPoint;
+  badge.textContent = grind;
+  panel.querySelector('p b').textContent = `${grind} · ${recipe(guess)}`;
+  const source = fromJournal ? 'Journal estimate' : 'Muse estimate';
+  panel.querySelector('p span').textContent = `${source} · Low confidence. ${guess.reason} Not a logged brew.`;
+}
+
 function showPurchases(coffee) {
   const current = coffee.purchases.at(-1);
+  const brewed = new Set(coffee.history.map(brew => brew.bagNumber));
   const count = current.number;
   const finished = current.finishedOn ? `Finished ${dateLabel(current.finishedOn)}` : 'Finished';
   const title = coffee.finished ? finished : current.roasted ? roastAge(current.roasted) : 'On the shelf';
   $('bagStatus').textContent = count > 1 ? `Bag ${count} · ${title}` : title;
-  $('bagDates').textContent = recipe(current) || (current.purchased ? `Bought ${dateLabel(current.purchased)}` :
+  const showRoasterWeights = current.fromRoaster && !brewed.has(count);
+  $('bagDates').textContent = recipe(showRoasterWeights ? weights(current) : current) || (current.purchased ? `Bought ${dateLabel(current.purchased)}` :
     count > 1 ? 'View bag history' : 'Bag dates & photo');
-  if (current.fromRoaster) {
+  if (showRoasterWeights) {
     const source = document.createElement('span');
     source.textContent = 'From roaster';
     $('bagDates').append(source);
   }
   showRoaster($('roasterDetails'),current);
-  const guess = predictedGrind(coffee,weights(current));
-  if (!$('journal').open || $('prediction').hidden || !guess) $('prediction').open = false;
-  $('prediction').hidden = !guess;
-  if (guess) {
-    $('predictedGrind').textContent = setting(guess.clicks);
-    $('predictionReason').textContent = `Muse estimate · Low confidence. ${guess.reason} Not a logged brew.`;
+  const startingPoint = predictedGrind(coffee,weights(current));
+  const panel = $('prediction');
+  const location = $(startingPoint ? 'firstGrind' : 'coffeeDetails');
+  if (panel.parentElement !== location) {
+    panel.open = false;
+    location.append(panel);
   }
+  showPrediction(panel, current.enrichment?.prediction, !!startingPoint);
   $('bagHistory').replaceChildren();
   for (const purchase of [...coffee.purchases].reverse()) {
     const row = document.createElement('button');
@@ -233,12 +253,13 @@ function showPurchases(coffee) {
     thumbnail(row.querySelector('.thumb'),coffee,purchase);
     const active = purchase === current && !coffee.finished;
     const grind = active ? coffee.clicks : purchase.finalClicks;
+    const useRoasterWeights = purchase.fromRoaster && !brewed.has(purchase.number);
     row.querySelector('b').textContent = `Bag ${purchase.number} · ${active ? 'On the shelf' : 'Finished'}${grind == null ? '' : ' · '+setting(grind)}`;
     row.querySelector('small').textContent = [
       purchase.purchased && `Purchased ${dateLabel(purchase.purchased)}`,
       purchase.roasted && `Roasted ${dateLabel(purchase.roasted)}`,
       labelCase('net_weight',purchase.netWeight),
-      recipe(purchase) + (purchase.fromRoaster ? ' · From roaster' : ''),
+      useRoasterWeights ? `${recipe(weights(purchase))} · From roaster` : recipe(purchase),
       purchase.finishedOn && `Finished ${dateLabel(purchase.finishedOn)}`
     ].filter(Boolean).join('\n') || 'Edit dates & photo';
     row.onclick = () => edit(coffee,null,{purchase});
@@ -278,8 +299,10 @@ function openJournal(id) {
   const bag = shelf?.bags.find(b => b.id === id);
   if (!bag) return $('journal').close();
   if (journalId !== id) $('purchases').open = false;
-  if (!$('journal').open || journalId !== id || $('roasterDetails').hidden) $('roasterDetails').open = false;
-  if (!$('journal').open || journalId !== id || $('aboutCoffee').hidden) $('aboutCoffee').open = true;
+  const opening = !$('journal').open || journalId !== id;
+  for (const panel of [$('aboutCoffee'), $('roasterDetails'), $('prediction')]) {
+    if (opening || panel.hidden) panel.open = false;
+  }
   journalId = id;
   thumbnail($('beanPhoto'), bag);
   $('beanTitle').textContent = coffeeName(bag);
@@ -427,6 +450,8 @@ function edit(bag, entry, {buy = false, purchase} = {}) {
   $('recipeSource').hidden = !selectedBag?.fromRoaster;
   $('bagRoaster').open = false;
   showRoaster($('bagRoaster'),purchase);
+  $('bagPrediction').open = false;
+  showPrediction($('bagPrediction'),purchase?.enrichment?.prediction);
   $('purchased').max = $('roasted').max = localDate();
   $('purchased').value = buy || !bag ? localDate() : selectedBag.purchased ?? '';
   $('roasted').value = selectedBag?.roasted ?? '';

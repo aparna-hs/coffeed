@@ -135,10 +135,12 @@ input::placeholder,textarea::placeholder{color:#8c8077}
 #purchases[open] summary .lucide-chevron-right{transform:rotate(90deg)}
 #purchases small{display:block;white-space:pre-line;font-size:13px;margin-top:2px}
 #bagDates span{display:inline-block;color:var(--accent);font-size:12px;font-weight:600;margin-left:8px}
-#prediction{margin:-8px 0 16px}
-#prediction summary{color:var(--accent);cursor:pointer;font-size:15px;font-weight:650;line-height:44px}
-#predictedGrind{margin-left:8px;font:560 21px var(--display);vertical-align:middle}
-#prediction p{font-size:14px;color:var(--muted);overflow-wrap:anywhere;padding-bottom:6px}
+#firstGrind:has(#prediction:not([hidden])){margin:-8px 0 16px}
+.grindReference summary{color:var(--accent);cursor:pointer;font-size:15px;font-weight:650;padding:12px 0;min-height:44px}
+.grindReference summary strong{margin-left:8px;font:560 21px var(--display);vertical-align:middle}
+.grindReference p{display:grid;gap:6px;font-size:14px;color:var(--muted);overflow-wrap:anywhere;padding-bottom:10px}
+.grindReference p b{color:var(--ink)}
+#bagPrediction{border-top:1px solid var(--line)}
 #bagHistory{padding:0 14px}
 #bagHistory button{width:100%;padding-inline:0;border-top:1px solid var(--line);font-size:14px}
 #bagHistory .thumb{width:45px;height:60px;border-radius:9px}
@@ -218,20 +220,22 @@ footer button{width:100%}
 #copyStatus,#reviewCoffee{color:var(--accent);font-weight:650}
 #localLabels{background:var(--paper);padding:12px;border-radius:12px}
 #labelTask{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:-8px 0 14px;color:var(--muted);font-size:14px}
-#labelTask button,#aboutCoffee summary,#reviewPhoto summary{color:var(--accent);font-weight:650}
+#labelTask button,#coffeeDetails summary,#reviewPhoto summary{color:var(--accent);font-weight:650}
 #labelTask button{flex-shrink:0;min-height:44px}
 #labelTask.ready{background:#e2efdf;border-radius:14px;padding:4px 14px;color:var(--accent)}
-#aboutCoffee{margin:-4px 0 18px;border-bottom:1px solid var(--line)}
-#aboutCoffee summary,#reviewPhoto summary{cursor:pointer;padding:10px 0;font-size:15px}
+#coffeeDetails:has(> details:not([hidden])){margin:-4px 0 18px}
+#coffeeDetails details{border-bottom:1px solid var(--line)}
+#coffeeDetails summary,#reviewPhoto summary{cursor:pointer;padding:10px 0;font-size:15px}
+#coffeeDetails summary{padding:12px 0;min-height:44px}
 #coffeeFacts{display:grid;grid-template-columns:auto 1fr;gap:8px 15px;font-size:14px;margin:4px 0 16px}
 #coffeeFacts dt{color:var(--muted)}
 #coffeeFacts dd{margin:0;overflow-wrap:anywhere}
-.roaster{border-top:1px solid var(--line);font-size:14px;overflow-wrap:anywhere}
+.roaster{font-size:14px;overflow-wrap:anywhere}
 .roaster summary{padding:11px 0;cursor:pointer;color:var(--accent);font-weight:650}
 .roaster div{display:grid;gap:6px;color:var(--muted);padding-bottom:10px}
 .roaster b{color:var(--ink);font-size:16px}
 .roaster a{color:var(--accent);font-weight:600;padding:6px 0;text-underline-offset:3px}
-#bagRoaster{margin-top:14px}
+#bagRoaster{margin-top:14px;border-top:1px solid var(--line)}
 #reviewForm{display:flex;flex-direction:column;max-height:inherit}
 #reviewForm .body{overflow:auto;font-size:14px;color:var(--muted);overscroll-behavior:contain}
 #reviewCoffee{font-size:16px;overflow-wrap:anywhere}

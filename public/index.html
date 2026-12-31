@@ -9,8 +9,8 @@
   <link rel="icon" href="/cup.svg?v=forest">
   <link rel="apple-touch-icon" href="/touch.png?v=forest">
   <link rel="manifest" href="/manifest.webmanifest?v=maskable">
-  <link rel="stylesheet" href="/style.css?v=library">
-  <script type="module" src="/app.js?v=library"></script>
+  <link rel="stylesheet" href="/style.css?v=journal-sections">
+  <script type="module" src="/app.js?v=journal-sections"></script>
 </head>
 <body>
   <header>
@@ -74,22 +74,26 @@
         <summary><i data-lucide="calendar-days"></i><span><b id="bagStatus"></b><small id="bagDates"></small></span><i data-lucide="chevron-right"></i></summary>
         <div id="bagHistory"></div>
       </details>
-      <details id="prediction" hidden>
-        <summary>Predicted grind <strong id="predictedGrind"></strong></summary>
-        <p id="predictionReason"></p>
-      </details>
+      <div id="firstGrind">
+        <details class="grindReference" id="prediction" hidden>
+          <summary><span></span> <strong></strong></summary>
+          <p><b></b><span></span></p>
+        </details>
+      </div>
       <div id="labelTask" hidden>
         <span id="labelState"></span>
         <button class="plain" id="labelAction"></button>
       </div>
-      <details id="aboutCoffee" hidden>
-        <summary>About this coffee</summary>
-        <dl id="coffeeFacts"></dl>
+      <div id="coffeeDetails">
+        <details id="aboutCoffee" hidden>
+          <summary>About this coffee</summary>
+          <dl id="coffeeFacts"></dl>
+        </details>
         <details class="roaster" id="roasterDetails" hidden>
           <summary>From the roaster</summary>
           <div></div>
         </details>
-      </details>
+      </div>
       <section id="saved">
         <h3>Saved settings</h3>
         <div id="settings"></div>
@@ -138,6 +142,10 @@
           <details class="roaster" id="bagRoaster" hidden>
             <summary>From the roaster</summary>
             <div></div>
+          </details>
+          <details class="grindReference" id="bagPrediction" hidden>
+            <summary><span></span> <strong hidden></strong></summary>
+            <p><b></b><span></span></p>
           </details>
           <label id="coffeeNotes">Coffee notes <small>Optional</small><textarea rows="2" id="notes" maxlength="600" placeholder="Origin, tasting notes, what we liked…"></textarea></label>
           <details id="editLabel" hidden>
